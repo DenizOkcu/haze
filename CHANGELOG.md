@@ -13,6 +13,7 @@
 - `--print` as an alias of `--prompt`.
 - Curated Z.ai GLM-5.4 (1M context, 128K output): Coding Plan preset entry plus endpoint and model-catalog limits, so request budgeting no longer falls back to 128K.
 - Documented GLM-5.4 reasoning effort on Z.ai endpoints (`low`/`high`/`max`): `/reasoning` and the built-in default now apply instead of the provider's `max` default, and subagent workers run at `low`.
+- The workspace code graph is now language-agnostic: in addition to JavaScript/TypeScript it extracts Python, Go, Rust, Java, C, C++, C#, Ruby, PHP, Kotlin, Lua, and Bash from vendored tree-sitter WASM grammars, with per-language cross-file import resolution (Python relative imports, C/C++ quoted includes, Rust `crate::` paths, Java package paths, Ruby/PHP/Bash/Lua require-style imports) where the language has a file-based import system.
 
 ### Changed
 
