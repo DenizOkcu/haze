@@ -1,3 +1,4 @@
 User-agent: *
+Content-Signal: search=yes, ai-input=yes, ai-train=no
 Allow: /
 Sitemap: https://denizokcu.github.io/haze/sitemap.xml

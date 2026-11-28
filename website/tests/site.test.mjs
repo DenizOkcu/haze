@@ -32,6 +32,15 @@ test('public pages preserve their metadata, established anchors, and working int
   }
 });
 
+test('crawler files declare content signals and index every public page', async () => {
+  const robots = await readFile(new URL('robots.txt', output), 'utf8');
+  assert.match(robots, /Content-Signal: search=yes, ai-input=yes, ai-train=no/);
+  const llms = await readFile(new URL('llms.txt', output), 'utf8');
+  assert.match(llms, /^# haze\n\n> haze is an open-source coding agent/m);
+  for (const name of names) assert.ok(llms.includes(`/${name === 'index' ? '' : `${name}.html`})`), `llms.txt: missing ${name}`);
+  assert.ok(!llms.includes('architecture-review'));
+});
+
 test('code examples retain their literal braces and public artifacts exclude private reviews', async () => {
   const workflow = pages.workflows;
   // Astro component expressions must not consume literal syntax in examples.
