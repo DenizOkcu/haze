@@ -49,6 +49,19 @@ test('code examples retain their literal braces and public artifacts exclude pri
   const sitemap = await readFile(new URL('sitemap.xml', output), 'utf8');
   for (const name of names.slice(1)) assert.ok(sitemap.includes(`/${name}.html`));
   assert.doesNotMatch(sitemap, /architecture-review|\.md/);
-  assert.ok(!(await readdir(output)).some(name => name.endsWith('.md')));
+  assert.ok(!(await readdir(output)).some(name => /architecture-review|implementation|migration|analysis/.test(name)));
   assert.match(await readFile(new URL('robots.txt', output), 'utf8'), /Sitemap: https:\/\//);
+});
+
+test('every public page has a Markdown twin with real content and absolute links', async () => {
+  for (const name of names) {
+    const markdown = await readFile(new URL(`${name}.md`, output), 'utf8');
+    assert.match(markdown, /^# /m, `${name}.md: missing heading`);
+    assert.ok(markdown.length > 300, `${name}.md: too short`);
+    assert.match(markdown, new RegExp(`Source: https://.+/${name === 'index' ? '' : `${name}.html`}$`, 'm'));
+    assert.doesNotMatch(markdown, /[\u0000-\u0008\uE000-\uE005]/, `${name}.md: leftover placeholder`);
+    assert.doesNotMatch(markdown.replace(/```[\s\S]*?```|`[^`\n]*`/g, ''), /<\/?[a-z-]+\b[^>]*>/i, `${name}.md: leftover markup`);
+    for (const [, href] of markdown.matchAll(/\]\(([^)]+)\)/g)) assert.match(href, /^https:\/\//, `${name}.md: relative link ${href}`);
+  }
+  assert.doesNotMatch(await readFile(new URL('index.md', output), 'utf8'), /You asked/);
 });
