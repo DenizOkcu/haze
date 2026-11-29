@@ -86,6 +86,24 @@ it.each(['界', '🙂', 'e\u0301', '👨‍👩‍👧‍👦'])('edits complete
   } finally { await fixture.close(); }
 });
 
+it('inserts the placeholder returned for an image paste and leaves other pastes verbatim', async () => {
+  const submit = vi.fn();
+  const onImagePaste = vi.fn(async (text: string) => text.trim().endsWith('.png') ? '[Image #1]' : undefined);
+  const fixture = inkHarness(<TextInput onSubmit={submit} onImagePaste={onImagePaste} />);
+  try {
+    await fixture.app.waitUntilRenderFlush();
+    fixture.stdin.write('\x1b[200~/tmp/shot.png\x1b[201~');
+    await expect.poll(() => fixture.stdout.writes.join('')).toContain('[Image #1]');
+    expect(onImagePaste).toHaveBeenCalledWith('/tmp/shot.png');
+    fixture.stdin.write('\x1b[200~ plain text \x1b[201~');
+    await expect.poll(() => fixture.stdout.writes.join('')).toContain('plain text');
+    fixture.stdin.write('\r');
+    await expect.poll(() => submit.mock.calls).toEqual([['[Image #1] plain text']]);
+  } finally {
+    await fixture.close();
+  }
+});
+
 it('keeps masked Unicode/paste content out of display and history', async () => {
   const submit = vi.fn();
   const history = vi.fn();

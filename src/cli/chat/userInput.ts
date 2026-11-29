@@ -1,8 +1,9 @@
 import type {ContextFile} from '../../config/contextFiles.js';
 import type {HazeSettings} from '../../config/settings.js';
-import {activeProvider} from '../../config/providers.js';
 import {imageAttachmentLine} from '../commands/formatters.js';
-import {imageCapabilityError, IMAGE_ONLY_PROMPT_TEXT, resolveImageAttachments} from '../../core/attachments/imageAttachments.js';
+import {IMAGE_ONLY_PROMPT_TEXT, resolveImageAttachments, type ImageAttachment} from '../../core/attachments/imageAttachments.js';
+import {imagePlaceholderIndexes, textWithoutImagePlaceholders} from '../../core/attachments/imagePaste.js';
+import {IMAGE_ATTACHMENTS_PER_MESSAGE} from '../../core/limits.js';
 import {resolveReadBlessings} from '../../core/attachments/readBlessings.js';
 import type {TurnExecutionOptions} from '../commands/streaming.js';
 
@@ -13,23 +14,29 @@ import type {TurnExecutionOptions} from '../commands/streaming.js';
  * model-selection patch policy, and the context-file signature map.
  */
 
-/** F03: resolve @image mentions into attachments, gated on provider image capability. */
-export async function prepareUserInput(value: string, settings: HazeSettings): Promise<{value: string; displayValue?: string; options: TurnExecutionOptions; error?: string} | undefined> {
+/**
+ * F03: resolve @image mentions and `[Image #N]` paste placeholders into
+ * attachments. Attached images are always sent; a model that cannot see them
+ * reports its own provider error. `pastedImage` maps a
+ * placeholder index to its stored attachment; unknown placeholders stay text.
+ */
+export async function prepareUserInput(value: string, settings: HazeSettings, pastedImage?: (index: number) => ImageAttachment | undefined): Promise<{value: string; displayValue?: string; options: TurnExecutionOptions; error?: string} | undefined> {
+  const pasted = pastedImage ? imagePlaceholderIndexes(value).flatMap(index => pastedImage(index) ?? []) : [];
   let resolved;
   try {
-    resolved = await resolveImageAttachments(value);
+    const mentioned = await resolveImageAttachments(value);
+    resolved = {...mentioned, attachments: [...pasted, ...mentioned.attachments]};
+    if (resolved.attachments.length > IMAGE_ATTACHMENTS_PER_MESSAGE) {
+      throw new Error(`Too many image attachments: at most ${IMAGE_ATTACHMENTS_PER_MESSAGE} per message.`);
+    }
   } catch (error) {
     return {value: '', options: {}, error: error instanceof Error ? error.message : String(error)};
   }
   const blessed = await resolveReadBlessings(resolved.text);
   if (resolved.attachments.length === 0 && blessed.blessedPaths.length === 0) return {value, options: {}};
-  const gateError = imageCapabilityError(activeProvider(settings));
-  if (resolved.attachments.length > 0 && gateError) {
-    return {value: '', options: {}, error: gateError};
-  }
   const displayValue = [resolved.text, ...resolved.attachments.map(imageAttachmentLine)].filter(Boolean).join('\n');
   return {
-    value: resolved.text || IMAGE_ONLY_PROMPT_TEXT,
+    value: textWithoutImagePlaceholders(resolved.text) ? resolved.text : IMAGE_ONLY_PROMPT_TEXT,
     displayValue,
     options: {attachments: resolved.attachments, blessedPaths: blessed.blessedPaths},
   };

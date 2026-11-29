@@ -4,8 +4,6 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   extractPathMentions,
-  imageCapabilityError,
-  IMAGE_EXTENSIONS,
   resolveImageAttachments,
   userTurnMessage,
   type ImageAttachment,
@@ -287,26 +285,6 @@ describe('image attachments (F03)', () => {
       const content = message.content as Array<Record<string, unknown>>;
       expect(content).toHaveLength(1);
       expect(content[0]).toMatchObject({type: 'file', mediaType: 'image/png'});
-    });
-  });
-
-  describe('imageCapabilityError', () => {
-    it('passes providers explicitly marked image-capable', () => {
-      expect(imageCapabilityError({name: 'cloud', capabilities: {images: true}})).toBeUndefined();
-    });
-
-    it('refuses the text/tools-only native kind even when a stored flag claims images', () => {
-      expect(imageCapabilityError({name: 'haze.build', kind: 'haze-build', capabilities: {images: true}})).toContain('text/tools only');
-      expect(imageCapabilityError({name: 'haze.build', kind: 'haze-build'})).toContain('text/tools only');
-    });
-
-    it('fails loudly for providers not marked image-capable (AC2 message)', () => {
-      expect(imageCapabilityError({name: 'local'})).toBe("Provider 'local' is not marked image-capable. Enable image input for it via /provider, or switch models.");
-      expect(imageCapabilityError({name: 'local', capabilities: {images: false}})).toContain("Provider 'local' is not marked image-capable");
-    });
-
-    it('fails loudly when no provider is configured', () => {
-      expect(imageCapabilityError(undefined)).toContain('No provider is configured');
     });
   });
 });

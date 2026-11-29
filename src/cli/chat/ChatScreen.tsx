@@ -33,7 +33,8 @@ import {randomTipIndex, tipsEnabled} from './tips.js';
 import type {FleetStatus} from './chatMetrics.js';
 import {EMPTY_CONTEXT_USAGE, EMPTY_TOKEN_USAGE, type ContextUsage} from './turnState.js';
 import type {Mode} from '../commands/chatModes.js';
-import {contextFileSignatureMap, prepareUserInput as prepareUserInputPolicy} from './userInput.js';
+import {contextFileSignatureMap} from './userInput.js';
+import {usePastedImages} from './pastedImages.js';
 import {currentBranchName, runStartupSequence} from './startupSequence.js';
 import {useFollowUpQueue} from './followUpQueue.js';
 import {useBusyIndicator} from './busyIndicator.js';
@@ -361,17 +362,10 @@ export function ChatScreen({debug = false, version, build, continueSession = fal
     return submitImpl(screenDeps(), value);
   }
 
-  // F03: attachment gating and read blessings live in the pure helper
-  // (chat/userInput.ts); this wrapper only surfaces its errors as system
-  // messages. Applied only to genuine user input, never synthetic control prompts.
-  async function prepareUserInput(value: string): Promise<{value: string; displayValue?: string; options: TurnExecutionOptions} | undefined> {
-    const prepared = await prepareUserInputPolicy(value, settings);
-    if (prepared?.error) {
-      setMessages(m => [...m, {role: 'system', text: prepared.error!}]);
-      return undefined;
-    }
-    return prepared;
-  }
+  // F03: image paste placeholders and the attachment gate live in
+  // chat/pastedImages.ts and chat/userInput.ts; this wrapper only surfaces errors as system messages.
+  const pastedImages = usePastedImages();
+  const prepareUserInput = pastedImages.prepareUserInput(settings, text => setMessages(m => [...m, {role: 'system', text}]));
 
   // Turn submission (follow-up drain) and the one-key paused-goal resume live
   // in chat/agentTurnRunner.ts.
@@ -430,6 +424,7 @@ export function ChatScreen({debug = false, version, build, continueSession = fal
     placeholder={view.placeholder} mode={mode} inputHistory={inputHistory}
     inputSuggestions={view.inputSuggestions}
     onSubmit={submit} onCancel={cancelThinking}
+    onImagePaste={pastedImages.onImagePaste}
     onResumeKey={pausedResume != null && !busy ? resumePausedTask : undefined}
     onInterrupt={() => { void shutdown(); }}
     onEscape={() => {

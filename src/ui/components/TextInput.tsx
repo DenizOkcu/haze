@@ -78,7 +78,8 @@ export function TextInput({
   onToggleTasks,
   onResumeKey,
   onInterrupt,
-  onSubmit
+  onSubmit,
+  onImagePaste
 }: {
   placeholder?: string;
   disabled?: boolean;
@@ -112,6 +113,12 @@ export function TextInput({
    */
   onInterrupt?: () => void;
   onSubmit: (value: string) => void;
+  /**
+   * Image paste hook (chat only). Receives every paste first; returning a
+   * placeholder inserts that text instead of the paste, returning undefined
+   * inserts the pasted text verbatim.
+   */
+  onImagePaste?: (text: string) => Promise<string | undefined>;
 }) {
   const [value, setValue] = useState('');
   const [cursor, setCursor] = useState(0);
@@ -234,11 +241,25 @@ export function TextInput({
     onSubmit(submitted);
   }
 
+  const disabledRef = useRef(disabled);
+  disabledRef.current = disabled;
+
   // Always subscribe: disabled paste is discarded, never re-routed as shortcuts.
   usePaste(text => {
     if (disabled) return;
     const current = inputRef.current;
-    replaceInput(current.cursor, current.cursor, text);
+    if (!onImagePaste) {
+      replaceInput(current.cursor, current.cursor, text);
+      return;
+    }
+    // The image check is asynchronous: insert at the paste-time cursor, clamped
+    // to whatever the user typed meanwhile, and never into a disabled editor.
+    const cursor = current.cursor;
+    void onImagePaste(text).then(placeholder => {
+      if (disabledRef.current) return;
+      const at = Math.min(cursor, inputRef.current.value.length);
+      replaceInput(at, at, placeholder ?? text);
+    });
   });
 
   useInput((input, key) => {

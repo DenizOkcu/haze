@@ -64,6 +64,8 @@ export function ChatScreenView(props: {
   inputHistory: string[];
   inputSuggestions: ReturnType<typeof inputSuggestionsForState>;
   onSubmit: (value: string) => Promise<void>;
+  /** Image paste hook; applied in chat mode only. */
+  onImagePaste: (text: string) => Promise<string | undefined>;
   onCancel: () => void;
   onResumeKey: (() => void) | undefined;
   onInterrupt: () => void;
@@ -77,7 +79,7 @@ export function ChatScreenView(props: {
     taskBarPadding, busy, busyLabel, busyElapsed, busyDetail,
     showingTip, tipIndex, graphBuilding, pausedResume, workspaceLabel, activeModelName, reasoningSuffix,
     placeholder, mode, inputHistory, inputSuggestions, onSubmit, onCancel, onResumeKey, onInterrupt,
-    onEscape, onHistoryAdd, onToggleTasks,
+    onEscape, onHistoryAdd, onToggleTasks, onImagePaste,
   } = props;
   const contextLabel = contextLeftLabel(contextUsage, metrics.effectiveInput);
   return <Box flexDirection="column" paddingX={horizontalPadding}>
@@ -143,6 +145,7 @@ export function ChatScreenView(props: {
       onInterrupt={onInterrupt}
       onEscape={onEscape}
       onSubmit={onSubmit}
+      onImagePaste={mode === 'chat' ? onImagePaste : undefined}
     />} />
   </Box>;
 }

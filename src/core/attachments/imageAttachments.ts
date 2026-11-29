@@ -25,16 +25,19 @@ export const IMAGE_MEDIA_TYPES: Readonly<Record<string, string>> = {
   '.webp': 'image/webp',
 };
 
-export const IMAGE_EXTENSIONS = Object.keys(IMAGE_MEDIA_TYPES);
+const IMAGE_EXTENSIONS = Object.keys(IMAGE_MEDIA_TYPES);
 
 export interface ImageAttachment {
   /** Display path: workspace-relative inside the project, `~/…` under the home directory, absolute otherwise. */
   displayPath: string;
-  absolutePath: string;
+  /** Real file path. Absent for pasted image bytes that have no file on disk. */
+  absolutePath?: string;
   fileName: string;
   mediaType: string;
   bytes: number;
   data: Uint8Array;
+  /** Transcript label; defaults to `fileName`. Pasted images use their `[Image #N]` placeholder. */
+  label?: string;
 }
 
 export interface ResolvedImageAttachments {
@@ -180,6 +183,24 @@ async function statFile(absolutePath: string): Promise<import('node:fs').Stats |
   }
 }
 
+/** Read an image file from disk into a bounded attachment record. */
+export async function imageAttachmentFromFile(realPath: string, mediaType: string): Promise<ImageAttachment> {
+  const data = new Uint8Array(await fs.readFile(realPath));
+  return {
+    displayPath: displayPathFor(realPath),
+    absolutePath: realPath,
+    fileName: path.basename(realPath),
+    mediaType,
+    bytes: data.byteLength,
+    data,
+  };
+}
+
+/** Wrap already-loaded image bytes (pasted images) as an attachment record. */
+export function imageAttachmentFromBytes(input: {data: Uint8Array; mediaType: string; fileName: string; label?: string}): ImageAttachment {
+  return {displayPath: input.label ?? input.fileName, fileName: input.fileName, mediaType: input.mediaType, bytes: input.data.byteLength, data: input.data, ...(input.label ? {label: input.label} : {})};
+}
+
 /**
  * Resolve `@path` mentions into image attachments.
  *
@@ -249,17 +270,10 @@ export async function resolveImageAttachments(text: string): Promise<ResolvedIma
       throw new Error(`Too many image attachments: at most ${IMAGE_ATTACHMENTS_PER_MESSAGE} per message.`);
     }
 
-    const data = new Uint8Array(await fs.readFile(realPath));
+    const attachment = await imageAttachmentFromFile(realPath, mediaType);
     seenRealPaths.add(realPath);
     strippedTokens.add(token);
-    attachments.push({
-      displayPath: displayPathFor(realPath),
-      absolutePath: realPath,
-      fileName: path.basename(realPath),
-      mediaType,
-      bytes: data.byteLength,
-      data,
-    });
+    attachments.push(attachment);
   }
 
   if (strippedTokens.size === 0) return {text, attachments};
@@ -293,27 +307,6 @@ export function userTurnMessage(text: string, attachments: readonly ImageAttachm
 
 /** Minimal prompt text used when a message contains only images. */
 export const IMAGE_ONLY_PROMPT_TEXT = 'See the attached image.';
-
-/** Minimal provider shape the capability gate needs (no settings I/O). */
-export interface ImageCapableProviderLike {
-  name: string;
-  kind?: string;
-  capabilities?: {images?: boolean};
-}
-
-/**
- * Loud capability gate (constitution VII): images only go to providers the
- * user explicitly marked image-capable. Returns undefined when the provider
- * may receive image parts, otherwise an actionable error message. The native
- * haze.build kind is text/tools only regardless of any stored capability
- * flag, so a hand-edited settings file cannot admit images to it.
- */
-export function imageCapabilityError(provider: ImageCapableProviderLike | undefined): string | undefined {
-  if (!provider) return 'No provider is configured. Run /provider to add one, then attach the image again.';
-  if (provider.kind === 'haze-build') return 'haze.build haze1.5-builder-flash is text/tools only; images are not supported.';
-  if (provider.capabilities?.images === true) return undefined;
-  return `Provider '${provider.name}' is not marked image-capable. Enable image input for it via /provider, or switch models.`;
-}
 
 /** Guard for AI SDK `file` parts carrying images, in any message role. */
 export function isImageFilePart(value: unknown): value is {type: 'file'; mediaType: string; data?: unknown; filename?: unknown} {

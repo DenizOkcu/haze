@@ -5,8 +5,8 @@ import {formatBytes} from '../../utils/format.js';
 export {busyToolLabel, compact, toolCallSummary, toolResultSummary} from '../chat/toolSummaries.js';
 
 /** Compact transcript row for a user-attached image (F03); never dumps bytes. */
-export function imageAttachmentLine(attachment: {fileName: string; bytes: number}) {
-  return `🖼 ${attachment.fileName} (${formatBytes(attachment.bytes)})`;
+export function imageAttachmentLine(attachment: {fileName: string; bytes: number; label?: string}) {
+  return `🖼 ${attachment.label ?? attachment.fileName} (${formatBytes(attachment.bytes)})`;
 }
 
 type ContextReportCategory = 'builtin' | 'lsp' | 'skill' | 'subagent' | 'mcp';

@@ -1,14 +1,16 @@
 # src/core/attachments/AGENTS.md
 
-User-mentioned paths for chat prompts: image attachments (`imageAttachments.ts`)
-and read-blessings (`readBlessings.ts`). Both resolve from the same `@path` /
-bare-path extraction; routing is by extension and stat result.
+User-mentioned paths for chat prompts: image attachments (`imageAttachments.ts`), pasted
+images (`imagePaste.ts`) and read-blessings (`readBlessings.ts`). Attachments and
+blessings resolve from the same `@path` / bare-path extraction; routing is by
+extension and stat result.
 
 ## Purpose
 
 - `imageAttachments.ts` resolves image-extension mentions into bounded
-  attachments, builds the multipart user message, and owns the provider
-  capability gate.
+  attachments, builds the multipart user message. There is no capability
+  gate: attached images are always sent, and a model that cannot see them
+  surfaces its own provider error.
 - `readBlessings.ts` resolves the same mentions (non-image files and
   directories) into `BlessedPath` records the read tooling consults to skip
   workspace confinement for one turn.
@@ -46,17 +48,26 @@ bare-path extraction; routing is by extension and stat result.
 - Size (`IMAGE_ATTACHMENT_BYTES`) and per-message count
   (`IMAGE_ATTACHMENTS_PER_MESSAGE`) live in `core/limits.ts`;
   errors must keep naming the limit.
-- Image capability is explicit per provider (`capabilities.images`), never
-  inferred from URL or model names; `imageCapabilityError` takes the provider
-  shape directly so this module stays settings/UI-free (constitution VI/VII).
+- Image capability: none is inferred or enforced. Attached images are sent
+  to the active model as-is; `capabilities.images` (`config/providers.ts`)
+  is an informational label only.
 - `userTurnMessage` returns a plain string message when there are no
   attachments: all text-only paths stay unchanged.
 - `isImageFilePart`/`imageFilePartBytes` are shared by `core/agent`
   (token estimates) and `core/session` (slimming); do not serialize image
   bytes in either caller.
+- Pasted images (`imagePaste.ts`): `resolvePastedImages` recognises a paste
+  that is entirely a base64 image payload (optionally `RS`-wrapped/line-wrapped;
+  decoded bytes must carry a png/jpeg/gif/webp signature) or one-to-N existing
+  image file paths (`file://` URLs and backslash-escaped spaces accepted). It
+  returns `undefined` for anything else so the paste stays text, and throws for
+  a limit violation. Byte attachments have no `absolutePath`; their `label`
+  is the `[Image #N]` placeholder (`imagePlaceholder`), which stays in the
+  prompt as a model-visible reference. Numbering is owned by the chat screen
+  (`cli/chat/pastedImages.ts`), not here.
 - Attached images are model-visible user input — the same trust class as pasted
   text, not untrusted fetched content. haze does not parse or execute them; it
-  only reads the bytes, bounds them, and forwards them to a capable provider.
+  only reads the bytes, bounds them, and forwards them to the active model.
 
 ## Contracts (read-blessings)
 
@@ -78,7 +89,9 @@ bare-path extraction; routing is by extension and stat result.
 - `tests/core/attachments/imageAttachments.test.ts` covers mention parsing
   (explicit `@` and bare paths, including backslash-escaped spaces), prose
   safety, resolution errors, bounds, host-path resolution and alias dedupe,
-  message assembly, and the capability gate.
+  message assembly.
+- `tests/core/attachments/imagePaste.test.ts` covers placeholders, signature
+  sniffing, base64 payloads, pasted file paths and their limits.
 - `tests/core/attachments/readBlessings.test.ts` covers blessing resolution
   and `isPathBlessed` boundary semantics.
 - `tests/llm/tools/workspaceFile.test.ts` covers the tool-level bless
