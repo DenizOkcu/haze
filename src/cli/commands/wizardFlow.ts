@@ -230,9 +230,9 @@ export function providerActionSuggestions(settings: HazeSettings, selectedProvid
     ...(provider?.url === 'https://api.mistral.ai/v1' ? [{value: PROVIDER_ACTIONS.signInMistral, description: 'Sign in or switch Mistral Vibe account', kind: 'provider' as const}] : []),
     provider
       ? (providerImageCapable(provider)
-        ? {value: PROVIDER_ACTIONS.clearImageCapable, description: 'Stop sending attached images to this provider', kind: 'provider' as const}
-        : {value: PROVIDER_ACTIONS.markImageCapable, description: 'Allow attached images to be sent to this provider', kind: 'provider' as const})
-      : {value: PROVIDER_ACTIONS.markImageCapable, description: 'Allow attached images to be sent to this provider', kind: 'provider' as const},
+        ? {value: PROVIDER_ACTIONS.clearImageCapable, description: 'Clear the image-capable label of this provider', kind: 'provider' as const}
+        : {value: PROVIDER_ACTIONS.markImageCapable, description: 'Label this provider image-capable (images are always sent)', kind: 'provider' as const})
+      : {value: PROVIDER_ACTIONS.markImageCapable, description: 'Label this provider image-capable (images are always sent)', kind: 'provider' as const},
     ...(provider?.models?.length ? [{value: PROVIDER_ACTIONS.removeModels, description: 'Remove models from this provider', kind: 'provider' as const}] : []),
     {value: PROVIDER_ACTIONS.removeProvider, description: 'Delete this provider from settings', kind: 'provider' as const},
   ];

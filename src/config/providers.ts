@@ -27,7 +27,7 @@ function normalizeProvider(provider: HazeProviderSettings, fallbackModel?: strin
   const url = provider.url?.trim();
   if (!name || !url) return undefined;
   const key = provider.key?.trim();
-  // Capabilities are explicit only: an absent/false flag means "not capable".
+  // Informational only (shown in /settings and /provider): attached images are always sent.
   const capabilities = provider.capabilities ?? undefined;
   const normalized: HazeProviderSettings = {
     ...provider,
@@ -123,7 +123,7 @@ export function providerApiKey(settings: HazeSettings, provider: HazeProviderSet
   return provider.key ?? (provider.name === 'openrouter' && provider.url.replace(/\/+$/, '') === legacyUrl.replace(/\/+$/, '') ? settings.apiKey : undefined);
 }
 
-/** Image input is explicit-only (F03): never inferred from URL or model name. */
+/** The user's explicit `capabilities.images` declaration (informational; never inferred). */
 export function providerImageCapable(provider: HazeProviderSettings) {
   return provider.kind !== 'haze-build' && provider.capabilities?.images === true;
 }

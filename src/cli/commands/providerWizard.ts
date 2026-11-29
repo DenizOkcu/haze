@@ -129,8 +129,8 @@ export function providerSetImageCapable(settings: HazeSettings, providerName: st
     provider,
     settingsPatch: {providers: upsertProvider(settings, {...provider, capabilities})},
     message: enabled
-      ? `Provider ${provider.name} marked image-capable. Attached images will be sent to it.`
-      : `Provider ${provider.name} is no longer image-capable.`,
+      ? `Provider ${provider.name} marked image-capable.`
+      : `Provider ${provider.name} is no longer marked image-capable.`,
   };
 }
 

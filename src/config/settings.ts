@@ -25,8 +25,8 @@ export interface HazeProviderSettings {
   /** Override automatic local/hosted inference for custom endpoints. */
   location?: 'local' | 'hosted';
   /**
-   * Explicit endpoint capabilities. Never inferred: images are only sent to
-   * providers the user marked image-capable (F03); `reasoningEffort: false`
+   * Explicit endpoint capabilities. `images` is an informational declaration
+   * (F03; attached images are sent regardless); `reasoningEffort: false`
    * stops the reasoning-effort parameter from being sent at all (for
    * endpoints whose own reasoning switch coerces unknown levels).
    */

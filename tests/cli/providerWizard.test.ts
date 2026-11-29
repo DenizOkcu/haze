@@ -120,7 +120,7 @@ describe('provider wizard helpers', () => {
     const settingsCapable = {providers: [{name: 'local', url: 'http://localhost:1234/v1', models: ['m'], capabilities: {images: true}}]};
     const disable = providerSetImageCapable(settingsCapable, 'local', false);
     expect(disable.settingsPatch?.providers?.[0]?.capabilities).toEqual({images: false});
-    expect(disable.message).toContain('no longer image-capable');
+    expect(disable.message).toContain('no longer marked image-capable');
   });
 
   it('does nothing when marking image capability on a missing provider', () => {
