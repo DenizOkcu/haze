@@ -53,7 +53,7 @@
   "dependencies": {
     "@ai-sdk/mcp": "^2.0.105",
     "@ai-sdk/openai": "4.0.124",
-    "@ai-sdk/openai-compatible": "3.0.95",
+    "@ai-sdk/openai-compatible": "3.0.97",
     "@inkjs/ui": "2.0.0",
     "@openrouter/ai-sdk-provider": "^3.1.0",
     "@vscode/ripgrep": "1.18.0",
