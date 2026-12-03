@@ -52,7 +52,7 @@
   },
   "dependencies": {
     "@ai-sdk/mcp": "^2.0.105",
-    "@ai-sdk/openai": "4.0.124",
+    "@ai-sdk/openai": "4.0.126",
     "@ai-sdk/openai-compatible": "3.0.95",
     "@inkjs/ui": "2.0.0",
     "@openrouter/ai-sdk-provider": "^3.1.0",
