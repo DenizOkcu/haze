@@ -55,8 +55,9 @@ describe('CI supply-chain gates (OPS-04)', () => {
   });
 
   it('pins osv-scanner and gitleaks actions to commit SHAs and scans the lockfile and the full history', () => {
-    const osv = stepUsing('google/osv-scanner-action@');
-    expect(osv?.uses).toMatch(/^google\/osv-scanner-action@[0-9a-f]{40}$/);
+    // v2.7.1 ships the action from the osv-scanner-action/ subdirectory of the repo.
+    const osv = stepUsing('google/osv-scanner-action/osv-scanner-action@');
+    expect(osv?.uses).toMatch(/^google\/osv-scanner-action\/osv-scanner-action@[0-9a-f]{40}$/);
     const scanArgs = String(osv?.with?.['scan-args'] ?? '');
     expect(scanArgs).toContain('osv-scanner.toml');
     expect(scanArgs).toContain('package-lock.json');
