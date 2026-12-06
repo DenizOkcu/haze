@@ -64,6 +64,26 @@ describe('grep tool', () => {
     expect(result.omittedMatches).toBeGreaterThan(0);
   });
 
+  it('caps a repo-wide search tighter than a scoped one', async () => {
+    const line = `needle ${'x'.repeat(400)}\n`;
+    await fs.ensureDir(path.join(tmp, 'src'));
+    for (let index = 0; index < 60; index += 1) await fs.writeFile(path.join(tmp, 'src', `f${index}.ts`), line);
+    const input = {pattern: 'needle', contextLines: 0, maxMatches: 100, caseInsensitive: false};
+    const broad = await hazeTools.grep.execute({...input, path: '.'}, {abortSignal: undefined}) as Record<string, unknown>;
+    const scoped = await hazeTools.grep.execute({...input, path: 'src'}, {abortSignal: undefined}) as Record<string, unknown>;
+    expect(JSON.stringify(broad.matches).length).toBeLessThan(13_000);
+    expect(JSON.stringify(scoped.matches).length).toBeGreaterThan(20_000);
+    expect(broad.omittedResultLines).toBeGreaterThan(0);
+    expect(String(broad.suggestion)).toContain('broad-search character budget');
+    expect(String(broad.suggestion)).toContain('readToolOutput');
+  });
+
+  it('points a name-guessing zero-match search at the graph', async () => {
+    const result = await hazeTools.grep.execute({pattern: 'classifyCommandRisk', path: '.', contextLines: 0, maxMatches: 10, caseInsensitive: false}, {abortSignal: undefined});
+    expect(result.totalMatches).toBe(0);
+    expect(result.suggestion).toContain('graphOutline');
+  });
+
   it('keeps context after the final match without crossing file boundaries', async () => {
     await fs.writeFile(path.join(tmp, 'a.ts'), 'before\nneedle\nafter\n');
     await fs.writeFile(path.join(tmp, 'b.ts'), 'unrelated\n');

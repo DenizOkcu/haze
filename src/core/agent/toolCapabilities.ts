@@ -20,6 +20,7 @@ const CAPABILITY_MAP: Readonly<Record<string, readonly ToolCapability[]>> = {
   grep: ['discovery'],
   readFile: ['read'],
   readToolOutput: ['read'],
+  toolUsage: ['read'],
   fetch: ['read'],
   // File mutation.
   writeFile: ['mutate'],

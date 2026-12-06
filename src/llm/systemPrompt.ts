@@ -93,6 +93,7 @@ ${lspToolRule}${mcpToolRule}${graphToolRule}- ${UNTRUSTED_TOOL_OUTPUT_RULE}
 - After edits, run the smallest relevant test, typecheck, lint, or build command you can identify. For custom shell checks, set purpose=validation; ordinary inspection commands do not count as validation.
 - If explicit requirements still lack coverage and a lightweight check would add confidence, test those cases together in one focused check. Confirm that a failing assertion measures the intended requirement before changing otherwise working code. Do not create repeated ad hoc validation rounds.
 - After fixing a real validation failure, rerun the authoritative relevant check. Stop when the requested outcome and relevant validation are satisfied; do not reread unchanged code solely for reassurance.
+- When the user asks which tools you called or how many times, call toolUsage and report those counts; never estimate them from memory.
 - Never claim a command passed unless it ran successfully in this turn.
 - A concrete tool, permission, dependency, environment, or requirement problem may be reported as blocked or partial. Optional unfinished ideas are not blockers.
 - Keep the final answer concise: state non-obvious status, changed files, and validation evidence in at most three bullets. Do not recap tool calls or repeat the plan unless asked.${projectContextSection(contextFiles)}

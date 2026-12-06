@@ -56,7 +56,12 @@ async function loadGraphIndex(): Promise<GraphLoad> {
 
 /** Attach graph stats + staleness to a tool result; a stale map must announce itself. */
 function graphMeta(loaded: {index: GraphIndex; stale: boolean}) {
-  return {graph: {nodes: loaded.index.graph.nodes.length, edges: loaded.index.graph.edges.length, builtAt: loaded.index.graph.builtAt, stale: loaded.stale}};
+  return {
+    graph: {nodes: loaded.index.graph.nodes.length, edges: loaded.index.graph.edges.length, builtAt: loaded.index.graph.builtAt, stale: loaded.stale},
+    // The refresh above already ran, so remaining staleness means files changed
+    // during or after it: say what that implies instead of a bare flag.
+    ...(loaded.stale ? {staleNote: 'Files changed while this call refreshed the graph; line numbers may be off. Confirm them with readFile before reporting them.'} : {}),
+  };
 }
 
 function candidateList(index: GraphIndex, query: string): string | undefined {

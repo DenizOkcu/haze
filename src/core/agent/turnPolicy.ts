@@ -72,6 +72,24 @@ export function navigationToolCounts(steps: Array<{toolCalls: Array<{toolName: s
   return {textSearchCalls, graphCalls};
 }
 
+export type ToolCallTally = {ok: true; total: number; byTool: Record<string, number>; order: string[]};
+
+/**
+ * Main-agent tool calls per tool, in first-call order, counted from model
+ * messages (every assistant `tool-call` part). Models misreport these counts
+ * from memory, so self-reports read them from the conversation instead.
+ */
+export function toolCallTally(messages: ReadonlyArray<{role?: unknown; content?: unknown}>): ToolCallTally {
+  const byTool: Record<string, number> = {};
+  for (const message of messages) {
+    if (message.role !== 'assistant' || !Array.isArray(message.content)) continue;
+    for (const part of message.content as Array<{type?: unknown; toolName?: unknown}>) {
+      if (part?.type === 'tool-call' && typeof part.toolName === 'string') byTool[part.toolName] = (byTool[part.toolName] ?? 0) + 1;
+    }
+  }
+  return {ok: true, total: Object.values(byTool).reduce((sum, count) => sum + count, 0), byTool, order: Object.keys(byTool)};
+}
+
 export function toolOnlyStepCount(steps: Array<{toolCalls: unknown[]; text: string}>) {
   let count = 0;
   for (const step of [...steps].reverse()) {

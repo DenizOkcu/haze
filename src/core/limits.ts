@@ -41,6 +41,8 @@ export const SHORT_VALIDATION_CHARS = 2_000;
 export const USER_COMMAND_ECHO_CHARS = 2_000;
 /** Total rendered size cap for grep match output. */
 export const GREP_MAX_OUTPUT_CHARS = 30_000;
+/** Tighter rendered-size cap for repo-wide searches (path ".", no glob). */
+export const GREP_BROAD_OUTPUT_CHARS = 12_000;
 /** Model-visible cap for one MCP tool result; larger results move behind a readToolOutput handle. */
 export const MAX_MCP_OUTPUT_CHARS = 100_000;
 /** Per-line cap for rendered grep matches. */

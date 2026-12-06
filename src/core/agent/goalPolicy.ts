@@ -34,12 +34,26 @@ export function classifyRequestIntent(value: string): RequestIntent {
 }
 
 /**
+ * The request itself forbids edits ("do not edit any files", "read-only"). Such
+ * a request is read-only Q&A even when a quoted requirement mentions adding or
+ * fixing something.
+ */
+export function isReadOnlyRequest(value: string): boolean {
+  return /\b(?:do not|don't|never|without)\s+(?:edit|modify|change|write|touch)\b|\bread[- ]only\b/i.test(value);
+}
+
+/**
  * Only broad implementation requests need a declared outcome ledger. Breadth
  * needs two or more enumerated outcomes (bullet/numbered lines) — a single
- * detailed item, however long, stays a quick focused edit.
+ * detailed item, however long, stays a quick focused edit. A request that
+ * forbids edits never needs one: answering questions must not cost a
+ * writeTasks ceremony (observed 2026-12-06: a read-only codebase Q&A was
+ * classified `implement` by an incidental "I want to add" and lost two
+ * continuation turns to `task_ledger_absent`).
  */
 export function requiresTaskLedger(request: string, intent: RequestIntent): boolean {
   if (intent !== 'implement' && intent !== 'fix') return false;
+  if (isReadOnlyRequest(request)) return false;
   const items = request.match(/(?:^|\n)\s*(?:[-*]|\d+[.)])\s+\S/g) ?? [];
   return items.length >= 2;
 }

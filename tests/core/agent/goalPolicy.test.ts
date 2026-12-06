@@ -1,5 +1,5 @@
 import {describe, expect, it} from 'vitest';
-import {classifyRequestIntent, createSessionGoal, formatGoalStatus, goalContinuationPrompt, goalDirectionPrompt, isPlanOnlyRequest, malformedToolCallPrompt, observeGoalToolEvent, repeatedToolCallPrompt, requiresTaskLedger, toolLoopBudgetPrompt} from '../../../src/core/agent/goalPolicy.js';
+import {classifyRequestIntent, createSessionGoal, formatGoalStatus, goalContinuationPrompt, goalDirectionPrompt, isPlanOnlyRequest, isReadOnlyRequest, malformedToolCallPrompt, observeGoalToolEvent, repeatedToolCallPrompt, requiresTaskLedger, toolLoopBudgetPrompt} from '../../../src/core/agent/goalPolicy.js';
 
 describe('requestClassifier', () => {
   it('classifies plan-only requests without treating them as actions', () => {
@@ -26,6 +26,16 @@ describe('requestClassifier', () => {
     expect(requiresTaskLedger(`implement the login form with email and password validation, rate limiting, and full accessibility support across the entire app`, 'implement')).toBe(false);
     expect(requiresTaskLedger('review this file\n- security\n- readability', 'review')).toBe(false);
     expect(createSessionGoal('build a frontend\n- meal search\n- recommendations').requiresTaskLedger).toBe(true);
+  });
+
+  it('never requires an outcome list for a request that forbids edits', () => {
+    // Observed 2026-12-06: an incidental "I want to add" inside a read-only
+    // codebase Q&A classified the turn `implement` and forced writeTasks.
+    const request = 'Do not edit any files and do not run tests or builds. Answer three questions.\n1. I want to add a warning. Find where it goes.\n2. Find the classifier.';
+    expect(classifyRequestIntent(request)).toBe('implement');
+    expect(createSessionGoal(request).requiresTaskLedger).toBe(false);
+    expect(isReadOnlyRequest('read-only review of the parser')).toBe(true);
+    expect(requiresTaskLedger('build a frontend\n- meal search\n- recommendations', 'implement')).toBe(true);
   });
 });
 

@@ -6,6 +6,7 @@ import {walkDir, type WalkEntry} from '../../utils/fs.js';
 import {workspaceRoot} from '../../utils/path.js';
 
 import type {ToolDiffLine} from '../../core/toolResultTypes.js';
+import {GREP_BROAD_OUTPUT_CHARS, GREP_MAX_OUTPUT_CHARS} from '../../core/limits.js';
 import {storeToolOutput} from '../../core/agent/toolOutputStore.js';
 import {reductionMetrics} from '../../core/toolOutput/reduction.js';
 import {HazeToolError, structuredToolFailure} from './failures.js';
@@ -58,6 +59,8 @@ function mutationDiffFields(filePath: string, fullDiff: ToolDiffLine[]) {
     ...(diffHandle ? {diffHandle} : {}),
   };
 }
+
+const NO_MATCH_SUGGESTION = 'No match. If you guessed an identifier, find its real name with graphOutline on its likely directory or graphQuery instead of trying more guessed names.';
 
 export const fileTools: ToolSet = {
   listFiles: tool({
@@ -224,7 +227,7 @@ export const fileTools: ToolSet = {
       path: z.string().default('.').describe('Workspace-relative file or directory'),
       glob: z.string().optional().describe('Optional file glob, e.g. "*.ts"'),
       contextLines: z.number().int().nonnegative().max(5).default(2).describe('Context lines before/after each match'),
-      maxMatches: z.number().int().positive().max(200).default(50).describe('Global match limit (enforced by the runner; ripgrep also applies it as a per-file cap)'),
+      maxMatches: z.number().int().positive().max(200).default(50).describe('Global match limit (enforced by the runner; ripgrep also applies it as a per-file cap). Repo-wide searches (path "." without a glob) also stop at a smaller character budget, so narrow the path or glob to see more'),
       caseInsensitive: z.boolean().default(false).describe('Ignore case'),
       includeIgnored: z.boolean().default(false).describe('Search ignored paths only when explicitly needed'),
     }),
@@ -255,7 +258,7 @@ export const fileTools: ToolSet = {
         const scopedContext = await discoverScopedContext(searchPath, context);
         const graphDefinitions = await definitionAugmentation(pattern);
         if (!stdout) {
-          return withScopedContext({pattern, path: searchPath, glob: glob ?? null, caseInsensitive, matches: [], totalMatches: 0, truncated: false, ...graphDefinitions}, scopedContext);
+          return withScopedContext({pattern, path: searchPath, glob: glob ?? null, caseInsensitive, matches: [], totalMatches: 0, truncated: false, suggestion: NO_MATCH_SUGGESTION, ...graphDefinitions}, scopedContext);
         }
 
         const parsed = parseRipgrepJsonStream(stdout, maxMatches, contextLines, absolute => path.relative(workspaceRoot(), absolute));
@@ -264,7 +267,9 @@ export const fileTools: ToolSet = {
         const returnedMatches = parsed.returnedMatches;
         const omittedMatches = parsed.omittedMatches;
 
-        const compacted = compactGrepMatches(matches);
+        // A repo-wide regex is the costliest search shape: it pays the broad cap.
+        const broadSearch = !glob && ['.', './', ''].includes(searchPath.trim());
+        const compacted = compactGrepMatches(matches, broadSearch ? GREP_BROAD_OUTPUT_CHARS : GREP_MAX_OUTPUT_CHARS);
         const outputTruncated = compacted.outputTruncated;
         const rawRenderedMatches = renderGrepMatches(matches);
         const returnedRenderedMatches = renderGrepMatches(compacted.matches);
@@ -290,7 +295,7 @@ export const fileTools: ToolSet = {
           parseTier: 'full',
           ...grepMetrics,
           ...(fullOutputHandle ? {handle: fullOutputHandle, rawHandle: fullOutputHandle, omittedChars: Math.max(0, rawRenderedMatches.length - returnedRenderedMatches.length)} : {omittedChars: 0}),
-          suggestion: result.capped || omittedMatches > 0 || outputTruncated ? 'Narrow the path, glob, or pattern to inspect omitted results, or use readToolOutput with the handle when present.' : undefined,
+          suggestion: totalMatches === 0 ? NO_MATCH_SUGGESTION : result.capped || omittedMatches > 0 || outputTruncated ? `${outputTruncated && broadSearch ? 'This repo-wide search stopped at the broad-search character budget. ' : ''}Narrow the path, glob, or pattern to inspect omitted results, or use readToolOutput with the handle when present.` : undefined,
         }, scopedContext);
       } catch (error) {
         return structuredToolFailure('grep', error, 'Check that the search path exists and the pattern is valid regex. Try a narrower path or simpler pattern.', searchPath);

@@ -78,6 +78,7 @@ describe('buildSystemPrompt', () => {
 
   it('guides efficient exploration and trustworthy validation without model-specific behavior', () => {
     const prompt = buildSystemPrompt();
+    expect(prompt).toContain('call toolUsage and report those counts; never estimate them from memory');
     expect(prompt).toContain('read them together instead of discovering them one model step at a time');
     expect(prompt).toContain('test those cases together in one focused check');
     expect(prompt).toContain('Confirm that a failing assertion measures the intended requirement');

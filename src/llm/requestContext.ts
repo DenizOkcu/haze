@@ -43,7 +43,7 @@ export interface TurnExecutionScope {
   mutationPolicy: WorkspaceMutationPolicy;
 }
 
-const ALWAYS_AVAILABLE_TOOLS = new Set(['listFiles', 'readFile', 'grep', 'replaceLines', 'writeFile', 'editFile', 'shell', 'writeTasks', 'readToolOutput', 'skill']);
+const ALWAYS_AVAILABLE_TOOLS = new Set(['listFiles', 'readFile', 'grep', 'replaceLines', 'writeFile', 'editFile', 'shell', 'writeTasks', 'readToolOutput', 'toolUsage', 'skill']);
 
 /** Keep the common coding path lean while preserving explicitly relevant capabilities. */
 function selectToolsForRequest(tools: ToolSet, request?: string, groups: ReadonlySet<ToolGroup> = new Set()): ToolSet {
