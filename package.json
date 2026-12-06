@@ -28,12 +28,13 @@
     "README.md",
     "SECURITY.md",
     "LICENSE",
-    "CHANGELOG.md"
+    "CHANGELOG.md",
+    "scripts/prepare-pty.mjs"
   ],
   "scripts": {
     "dev": "tsx src/cli/index.ts",
     "clean": "node -e \"require('node:fs').rmSync('dist', {recursive: true, force: true})\"",
-    "build": "npm run clean && tsc && node scripts/write-build-info.mjs",
+    "build": "npm run clean && tsc && npm run build:remote-ui && node scripts/write-build-info.mjs",
     "dev:link": "node scripts/dev-link.mjs",
     "start": "node dist/cli/index.js",
     "test": "vitest run",
@@ -41,14 +42,16 @@
     "lint": "eslint src/ bin/ scripts/",
     "lint:fix": "eslint src/ --fix",
     "lint:knip": "knip",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc -p remote-ui/tsconfig.client.json",
     "context:report": "node --import tsx src/cli/contextReportCli.ts",
     "eval": "node scripts/run-evals.mjs",
     "bench:render": "node --expose-gc scripts/ink-render-benchmark.mjs .",
     "release:verify": "node scripts/verify-release-metadata.mjs",
     "haze": "tsx src/cli/index.ts",
     "prepublishOnly": "npm run typecheck && npm test && npm run lint && npm run build && npm audit --audit-level=high && npm run release:verify",
-    "eval:native": "node scripts/run-native-evals.mjs"
+    "eval:native": "node scripts/run-native-evals.mjs",
+    "build:remote-ui": "vite build --config remote-ui/vite.config.ts",
+    "test:remote": "node --import tsx --test remote-ui/tests/*.test.ts"
   },
   "dependencies": {
     "@ai-sdk/mcp": "^2.0.110",
@@ -56,17 +59,25 @@
     "@ai-sdk/openai-compatible": "3.0.100",
     "@inkjs/ui": "2.0.0",
     "@openrouter/ai-sdk-provider": "^3.1.0",
+    "@serenity-kit/opaque": "1.1.0",
     "@vscode/ripgrep": "1.18.0",
+    "@xterm/addon-fit": "0.11.0",
+    "@xterm/addon-serialize": "0.14.0",
+    "@xterm/headless": "6.0.0",
+    "@xterm/xterm": "6.0.0",
     "ai": "7.1.1",
     "commander": "15.1.0",
     "defuddle": "^0.19.13",
     "highlight.js": "^11.12.0",
     "ignore": "^7.0.17",
     "ink": "8.0.0",
+    "libsodium-wrappers": "0.8.4",
     "marked": "18.4.0",
+    "qrcode-terminal": "0.12.0",
     "react": "19.3.1",
     "string-width": "9.0.0",
     "web-tree-sitter": "^0.27.2",
+    "werift": "0.25.0",
     "wrap-ansi": "10.0.2",
     "yaml": "2.9.1",
     "zod": "4.6.7"
@@ -74,21 +85,29 @@
   "devDependencies": {
     "@eslint/js": "^10.0.1",
     "@types/node": "26.6.11",
+    "@types/qrcode-terminal": "0.12.2",
     "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
     "@vscode/tree-sitter-wasm": "^0.3.1",
     "eslint": "^10.16.0",
     "ink-testing-library": "^4.0.0",
     "jscpd": "^5.4.3",
     "knip": "6.52.0",
     "lefthook": "^2.3.1",
+    "react-dom": "19.3.1",
     "strip-ansi": "7.2.0",
     "tree-sitter-wasm": "^2.0.4",
     "tsx": "4.23.15",
     "typescript": "6.0.3",
     "typescript-eslint": "^8.74.0",
+    "vite": "8.3.3",
     "vitest": "^5.1.2"
   },
   "overrides": {
     "minimatch": "11.0.10"
+  },
+  "optionalDependencies": {
+    "node-pty": "1.1.0",
+    "sherpa-onnx-node": "1.13.8"
   }
 }

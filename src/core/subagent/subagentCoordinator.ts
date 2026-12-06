@@ -14,6 +14,7 @@ interface Submission<T> {
   batch: number;
   submittedAt: number;
   signal?: AbortSignal;
+  observe?: (event: CoordinatorEvent) => void;
   run: (context: {id: string; signal: AbortSignal; queueMs: number; deadlineExpired: () => boolean}) => Promise<T>;
   terminal: (termination: WorkerTermination, queueMs: number) => T;
   terminationOf: (value: T) => WorkerTermination;
@@ -42,6 +43,11 @@ export class SubagentCoordinator {
 
   constructor(private readonly profile: SubagentExecutionProfile, private readonly onEvent?: (event: CoordinatorEvent) => void) {}
 
+  private emit(item: {observe?: (event: CoordinatorEvent) => void}, event: CoordinatorEvent) {
+    item.observe?.(event);
+    this.onEvent?.(event);
+  }
+
   createId() { return `worker-${this.nextId++}`; }
 
   submit<T>(input: Omit<Submission<T>, 'resolve' | 'submittedAt' | 'sequence' | 'batch' | 'abortListener'>): Promise<T> {
@@ -50,7 +56,7 @@ export class SubagentCoordinator {
       const item: Submission<T> = {...input, sequence: this.nextSequence++, batch: this.submissionBatch, submittedAt, resolve};
       if (input.signal?.aborted) {
         const value = input.terminal('cancelled', 0);
-        this.onEvent?.({type: 'terminal', id: input.id, mode: input.mode, termination: 'cancelled', execution: 'settled', queueMs: 0, durationMs: 0, running: this.running});
+        this.emit(input, {type: 'terminal', id: input.id, mode: input.mode, termination: 'cancelled', execution: 'settled', queueMs: 0, durationMs: 0, running: this.running});
         resolve(value);
         return;
       }
@@ -61,12 +67,12 @@ export class SubagentCoordinator {
           this.queue.splice(index, 1);
           const queueMs = performance.now() - submittedAt;
           resolve(input.terminal('cancelled', queueMs));
-          this.onEvent?.({type: 'terminal', id: input.id, mode: input.mode, termination: 'cancelled', execution: 'settled', queueMs, durationMs: 0, running: this.running});
+          this.emit(input, {type: 'terminal', id: input.id, mode: input.mode, termination: 'cancelled', execution: 'settled', queueMs, durationMs: 0, running: this.running});
         };
         input.signal.addEventListener('abort', item.abortListener, {once: true});
       }
       this.queue.push(item as Submission<unknown>);
-      this.onEvent?.({type: 'queued', id: input.id, mode: input.mode, queued: this.queue.length, running: this.running});
+      this.emit(input, {type: 'queued', id: input.id, mode: input.mode, queued: this.queue.length, running: this.running});
       this.scheduleAdmission();
     });
   }
@@ -137,7 +143,7 @@ export class SubagentCoordinator {
       terminalDelivered = true;
       deliveredTermination = termination;
       const terminalValue = value ?? item.terminal(termination, queueMs);
-      this.onEvent?.({type: 'terminal', id: item.id, mode: item.mode, termination, execution, queueMs, durationMs: performance.now() - startedAt, running: execution === 'settled' ? this.running - 1 : this.running});
+      this.emit(item, {type: 'terminal', id: item.id, mode: item.mode, termination, execution, queueMs, durationMs: performance.now() - startedAt, running: execution === 'settled' ? this.running - 1 : this.running});
       item.resolve(terminalValue);
     };
     const abort = (source: 'parent' | 'deadline', reason: unknown) => {
@@ -153,7 +159,7 @@ export class SubagentCoordinator {
     item.signal?.addEventListener('abort', parentAbort, {once: true});
     if (item.signal?.aborted) parentAbort();
     const timer = setTimeout(() => abort('deadline', 'subagent deadline exceeded'), this.profile.deadlineMs);
-    this.onEvent?.({type: 'started', id: item.id, mode: item.mode, queueMs, running: this.running});
+    this.emit(item, {type: 'started', id: item.id, mode: item.mode, queueMs, running: this.running});
 
     void Promise.resolve().then(() => item.run({id: item.id, signal: controller.signal, queueMs, deadlineExpired: () => abortSource === 'deadline'}))
       .then(value => deliverTerminal(item.terminationOf(value), 'settled', value))
@@ -165,7 +171,7 @@ export class SubagentCoordinator {
         if (bypass) this.bypassRunning--;
         if (mutation) this.mutationRunning = false;
         if (deliveredTermination && abortSource) {
-          this.onEvent?.({type: 'settled', id: item.id, mode: item.mode, termination: deliveredTermination, queueMs, durationMs: performance.now() - startedAt, running: this.running});
+          this.emit(item, {type: 'settled', id: item.id, mode: item.mode, termination: deliveredTermination, queueMs, durationMs: performance.now() - startedAt, running: this.running});
         }
         this.admit();
       });
