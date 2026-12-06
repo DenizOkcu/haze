@@ -73,6 +73,8 @@ export interface AttemptLoopState {
   latestRepeatedToolNames: string[];
   /** Bounded count of repeated-tool instructions this attempt; stops nagging past the limit. */
   repeatedToolNudges: number;
+  /** The one-time graph navigation hint was already given in this turn. */
+  graphNudgeGiven: boolean;
   seenToolCallFingerprints: Set<string>;
   /** The current epoch rewrote history because the real context budget fired. */
   contextCompactedInEpoch: boolean;
@@ -118,6 +120,7 @@ export function createAttemptLoopState(previousAssistantText: string, contextFil
     consecutiveToolOnlySteps: 0,
     latestRepeatedToolNames: [],
     repeatedToolNudges: 0,
+    graphNudgeGiven: false,
     seenToolCallFingerprints: new Set<string>(),
     contextCompactedInEpoch: false,
     lastUsage: undefined,

@@ -1,13 +1,13 @@
 import type {ModelMessage} from 'ai';
 import {agentEvent} from '../../../core/agent/events.js';
-import {earlyValidationPrompt, editRecoveryReadPrompt, malformedToolCallPrompt, repeatedToolCallPrompt, toolLoopBudgetPrompt, type SessionGoal} from '../../../core/agent/goalPolicy.js';
+import {earlyValidationPrompt, editRecoveryReadPrompt, graphNavigationPrompt, malformedToolCallPrompt, repeatedToolCallPrompt, toolLoopBudgetPrompt, type SessionGoal} from '../../../core/agent/goalPolicy.js';
 import {estimateConversationTokens, type ContextUsageAnchor} from '../../../core/agent/contextBudget.js';
 import {compactModelMessages} from '../../../core/agent/compaction.js';
 import {appendSyntheticControl, stripSyntheticControls} from '../../../core/agent/requestAssembly.js';
 import {scopedContextMessage} from '../../../config/contextFiles.js';
-import {latestRepeatedToolNames, toolOnlyStepCount} from '../../../core/agent/turnPolicy.js';
+import {latestRepeatedToolNames, navigationToolCounts, toolOnlyStepCount} from '../../../core/agent/turnPolicy.js';
 import {RESCUE_BOUNDARY} from '../../../core/agent/completionController.js';
-import {MAIN_TOOL_CALL_LIMIT, REPEATED_TOOL_NUDGE_LIMIT, WRITE_FILE_CHUNK_BYTES} from '../../../core/agent/budgets.js';
+import {GRAPH_NAVIGATION_NUDGE_THRESHOLD, MAIN_TOOL_CALL_LIMIT, REPEATED_TOOL_NUDGE_LIMIT, WRITE_FILE_CHUNK_BYTES} from '../../../core/agent/budgets.js';
 import type {HazeToolContext} from '../../../llm/tools/toolContext.js';
 import type {StreamCallbacks, TurnExecutionOptions} from '../streaming.js';
 import {clampOutOfBoundsToolNumbers, describeToolInputProblem, isMalformedToolInputError} from './toolCallRecovery.js';
@@ -158,6 +158,17 @@ export function createPrepareStep(deps: {setup: AttemptSetup; callbacks: StreamC
         return {messages: appendSyntheticControl(scopedMessages, repeatedToolCallPrompt(repeatedToolNames))};
       }
       callbacks.debugLog('repeated-tool instruction limit reached; budget guards take over');
+    }
+    // Same "instruct, never restrict" shape as the repeated-tool redirect: a
+    // model that is mapping the code with listFiles/grep gets one hint per
+    // turn that the graph answers the same questions in a single call.
+    if (!loopState.graphNudgeGiven && 'graphQuery' in sliceTools) {
+      const navigation = navigationToolCounts(steps);
+      if (navigation.textSearchCalls >= GRAPH_NAVIGATION_NUDGE_THRESHOLD && navigation.graphCalls === 0) {
+        loopState.graphNudgeGiven = true;
+        callbacks.debugLog('suggesting graph navigation after repeated text searches');
+        return {messages: appendSyntheticControl(scopedMessages, graphNavigationPrompt())};
+      }
     }
     const nudgeThreshold = setup.steeringProfile === 'compact' ? 4 : 8;
     // Nudge both when nothing ever validated and when the latest validation

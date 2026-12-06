@@ -53,6 +53,25 @@ export function latestRepeatedToolNames(steps: Array<{toolCalls: Array<{toolName
   return [...repeated];
 }
 
+const TEXT_NAVIGATION_TOOLS = new Set(['listFiles', 'grep']);
+
+/**
+ * Navigation habit of the completed steps: how many text searches ran and
+ * whether any code-graph call did. Backs the one-time hint that steers a model
+ * spending its steps on listFiles/grep toward the graph.
+ */
+export function navigationToolCounts(steps: Array<{toolCalls: Array<{toolName: string}>}>) {
+  let textSearchCalls = 0;
+  let graphCalls = 0;
+  for (const step of steps) {
+    for (const toolCall of step.toolCalls) {
+      if (TEXT_NAVIGATION_TOOLS.has(toolCall.toolName)) textSearchCalls += 1;
+      else if (toolCall.toolName.startsWith('graph')) graphCalls += 1;
+    }
+  }
+  return {textSearchCalls, graphCalls};
+}
+
 export function toolOnlyStepCount(steps: Array<{toolCalls: unknown[]; text: string}>) {
   let count = 0;
   for (const step of [...steps].reverse()) {

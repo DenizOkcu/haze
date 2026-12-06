@@ -45,6 +45,8 @@ export const MAIN_TOOL_CALL_LIMIT = 120;
 export const MAIN_TOOL_ONLY_STEP_LIMIT = 24;
 /** Per-attempt cap on repeated-tool instruction nudges; past it the tool-only/tool-call budget guards take over. */
 export const REPEATED_TOOL_NUDGE_LIMIT = 3;
+/** Text searches in one turn without any graph call that trigger the one-time graph navigation hint. */
+export const GRAPH_NAVIGATION_NUDGE_THRESHOLD = 3;
 export const BACKGROUND_PROCESS_MAX_CONCURRENCY = 5;
 export const BACKGROUND_PROCESS_HISTORY_LIMIT = 20;
 

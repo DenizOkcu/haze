@@ -110,6 +110,11 @@ export function toolLoopBudgetPrompt() {
   return 'Tool slice reached for this model step — tools are no longer callable in this turn. Stop attempting to describe or announce tool calls (e.g. "Let me install", "Now I\'ll run", "Let me X"); those phrases imply tool use you cannot perform. Answer once with a bounded progress checkpoint: what is done so far (changes + validation evidence) and, if work remains, the single next concrete unfinished action. haze continues the active goal automatically from that line — do not manufacture a completion summary and do not treat this as the end of the task. Do not repeat yourself, do not loop, do not emit XML/JSON tool-call syntax.';
 }
 
+/** One-time hint when a turn navigates only with listFiles/grep while graph tools are available. */
+export function graphNavigationPrompt() {
+  return 'You have searched the code with listFiles/grep several times in this turn without using the code graph. For the next navigation step prefer the graph tools: graphOutline to see what a directory contains, graphSearch to locate a symbol by name, graphQuery for architecture and relationships, graphAffected before a risky edit. They answer in one call what otherwise takes several searches and reads; keep grep for exact strings and non-code files.';
+}
+
 export function repeatedToolCallPrompt(toolNames: string[]) {
   const names = [...new Set(toolNames)].join(', ');
   return `You already called ${names || 'a tool'} with identical input in this turn. Do not call the same tool again with the same arguments. Use the existing tool result already in the conversation, choose a different concrete tool/input if genuinely needed, or give the final/blocked status now.`;
