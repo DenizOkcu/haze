@@ -8,6 +8,11 @@ updates:
     groups:
       dev-dependencies:
         dependency-type: development
+    ignore:
+      # typescript-eslint 8.x declares peer typescript >=4.8.4 <6.1.0; npm ci
+      # fails with ERESOLVE on TypeScript 7. Drop once its peer range includes 7.
+      - dependency-name: typescript
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: npm
     directory: /website
     schedule:
