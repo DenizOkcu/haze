@@ -19,27 +19,18 @@ permissions:
 
 jobs:
   check:
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        # Minimal relevant matrix: Linux is the platform the package is built,
+        # released and verified on, and Node 22/24 are the support floor
+        # (>=22.13) plus the current runtime. Windows is not a supported
+        # platform — the suite carries Unix assumptions (bash, $SHELL, POSIX
+        # paths), so its former experimental legs only produced noise without
+        # gating anything.
         node-version: [22, 24]
-        include:
-          # Windows is not yet a supported platform: the suite carries Unix
-          # assumptions (bash, $SHELL, POSIX paths, `touch`/`sleep` in shell
-          # tests) and has not been green there. Keep the signal without
-          # blocking the release gate; full Windows support is a 1.x goal.
-          # These entries full-match the windows combos above and only add
-          # `experimental`, so no duplicate jobs are created.
-          - os: windows-latest
-            node-version: 22
-            experimental: true
-          - os: windows-latest
-            node-version: 24
-            experimental: true
-    continue-on-error: ${{ matrix.experimental == true }}
     steps:
       # SHA-pinned (SC-1): major tags are mutable refs; the comments record the
       # release each commit was verified against via the GitHub tags API.
@@ -56,29 +47,18 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run lint
-      - run: npm run release:verify
       - run: npm run build
-      # The buildInfo leak check inside release:verify only has something to
-      # inspect once dist/ exists, so verify again after the build.
+      # Metadata and the buildInfo leak check need dist/, so one post-build
+      # invocation covers both (verify-release-metadata tolerates a missing
+      # dist/, and the Release workflow re-runs the full chain at tag time).
       - run: npm run release:verify
       # Post-build artifact suite (MR-02): the real-checkout launcher test only
       # runs against a current dist; executing it after the build guarantees the
       # packaged launcher/dist pair is always exercised in CI.
       - run: npm test -- tests/cli/binLauncher.test.ts
-      - run: npm audit --audit-level=high
-      # Real tarball (MR-03): `npm pack` after build prints the same file list as
-      # the dry run and actually creates the archive the upload step publishes.
-      # The tarball content does not vary by OS/Node, so every leg still packs
-      # as a smoke test but only one leg uploads it (OPS-10).
-      - run: npm pack
-      - name: Upload packed tarball
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: haze-tarball
-          path: '*.tgz'
-          if-no-files-found: error
-          retention-days: 14
-        if: matrix.os == 'ubuntu-latest' && matrix.node-version == 22
+      # Deliberately absent from CI: `npm audit` (the Release workflow's gate plus the
+      # hygiene OSV lockfile scan cover it), `npm pack`/tarball upload (the
+      # artifact had no consumers; Release publishes the real tarball).
 
   # AGENTS.md last-commit stamp check needs full history, so it runs once in
   # its own job and the test matrix can stay shallow (OPS-10).
