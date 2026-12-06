@@ -4,7 +4,7 @@ Status: proposed architecture. The initial integration on this branch moves the 
 
 ## Outcome
 
-Install one Haze CLI on a laptop, workstation or VPS. From Haze Build, pair the host, create a task on its project board, and let three individual Haze sessions handle planning, implementation and review. Open any running stage's terminal from the task to watch, answer a question, or interrupt. Closing the browser or losing connectivity leaves the host in charge of the queue.
+Install one Haze CLI on a laptop, workstation or VPS. From Haze Build, pair the host, create a task on its project board, and let a separate Haze session own each stage of the workflow. Open any running stage's terminal from the task to watch, answer a question, or interrupt. Closing the browser or losing connectivity leaves the host in charge of the queue.
 
 Haze owns local execution, the projects and the board. Haze Build owns the browser experience and the connection between browser and host. The former standalone Haze Remote package can be deprecated after the integrated command and browser bundle are verified in production.
 
@@ -29,9 +29,12 @@ Proposed layout in the anchor repository:
 .haze/project.json                       # schema version, project ID, checkout IDs
 .haze/workflow.json                      # stage order, role configuration, transition rules
 .haze/tasks/<task-id>.json                # title, requirements, stage, status, dependencies
-.haze/tasks/<task-id>/plan.md             # accepted planning handoff
+.haze/tasks/<task-id>/spec.md             # specification and clarifications
+.haze/tasks/<task-id>/plan.md             # implementation plan
+.haze/tasks/<task-id>/tasks.md            # ordered implementation steps
 .haze/tasks/<task-id>/implementation.md   # changes and reproducible validation summary
 .haze/tasks/<task-id>/review.md           # findings and disposition
+.haze/tasks/<task-id>/reconcile.md         # final evidence alignment or return decision
 ```
 
 Files are ordinary human-readable Git inputs. Registering a project creates an empty board. The operator writes only after the current revision is verified and confirms completion after an atomic replacement. Begin with one canonical record per task and explicit revision conflicts. Handoff artifacts are written before the task revision references them. Preserve the previous task revision if a multi-file update fails. Use a host-local ownership lock to prevent two operators from scheduling the same project. An external edit or a Git checkout during an active run must surface a conflict instead of discarding it. Git commits and pushes are explicit user actions.
@@ -40,15 +43,19 @@ Under the user's local Haze directory, retain host credentials, checkout mapping
 
 ## Workflow semantics
 
-Start with fixed stage IDs and configurable role, model selector, instructions, approval gates, timeout, and bounded concurrency for each stage. The role and configuration used for each run are recorded with its revision. Validate model selectors against the host setup before admitting work. A task may target one or several approved checkouts. Acquire the required checkout leases before starting it. Start with one mutation-capable run per checkout. Add isolated Git worktrees for parallel writes later.
+Use stable stage IDs within each workflow revision. The default has seven stages. A custom workflow can change stages, agents, artifact bindings and transitions. Each agent configuration declares a model selector, prompt, steps and typed input and output artifacts. Each stage declares approval gates, timeout and bounded concurrency. New tasks stay drafts until the host acknowledges an explicit Mark ready action. The role and configuration used for each run are recorded with its revision. Validate model selectors against the host setup before admitting work. A task may target one or several approved checkouts. Acquire the required checkout leases before starting it. Start with one mutation-capable run per checkout. Add isolated Git worktrees for parallel writes later.
 
 | Stage | Agent receives | Handoff and transition |
 |---|---|---|
-| Planning | Task requirements, project rules and approved checkout context | Scope, acceptance criteria, risk and validation steps. Move to Implementation after the plan succeeds and any configured approval is recorded. |
-| Implementation | Task and accepted plan | Changed files, decisions and actual test outcomes. Move to Review on a structured Haze success and evidence required by the project. |
-| Review | Plan, diff and implementation evidence | Structured verdict and actionable findings. Approval moves to Done. Required changes return to Implementation up to a configured retry limit. |
+| Specify | Task brief and project rules | `spec.md` with requirements, user scenarios and acceptance criteria |
+| Clarify | Specification and open questions | Update `spec.md` with answers or record a skip when no material questions remain |
+| Plan | Specification and approved checkout context | `plan.md` and optional research, data model, contracts and quickstart artifacts |
+| Tasks | Specification, plan and declared planning artifacts | `tasks.md` with ordered work, dependencies and validation |
+| Implement | Tasks, plan and approved checkouts | Code changes, updated `tasks.md` and test evidence |
+| Review | Requirements, diff and test evidence | `review.md` and a typed pass or fix verdict |
+| Reconcile | Spec, plan, tasks, changes, test evidence and review | `reconcile.md` and structured acceptance or return to an earlier stage |
 
-Each stage is a separate Haze session. Pass a short structured handoff plus authorized artifact references between them. The public Claude workflow is useful inspiration for explicit planning, an optional human gate, parallel specialist reviews and a bounded fix loop. Keep the first release to one reviewer with a typed verdict before adding parallel review roles. [Claude Code AI Development Workflow](https://github.com/DenizOkcu/claude-code-ai-development-workflow)
+Each stage is a separate Haze session. Resolve declared inputs against the pinned workflow revision and the accepted outputs of prior stages. Validate required outputs before advancing. Artifact bindings use approved project-relative paths or typed references to host-controlled evidence such as diffs and tests. The default starts from Spec Kit's specification, planning and task artifacts, with Haze-specific Review and Reconcile decisions. The public Claude workflow also informs optional approval gates and bounded retries. [Spec Kit quickstart](https://github.github.io/spec-kit/quickstart.html) · [Claude Code AI Development Workflow](https://github.com/DenizOkcu/claude-code-ai-development-workflow)
 
 Lifecycle states are queued, running, needs input, awaiting approval, blocked, interrupted and done. Stage and execution state are distinct. Store a stable run ID, attempt number, task revision and checkout lease. Launch uses an idempotency key before creating a process. A stage advances once from its authoritative result. An agent's terminal text alone never advances a task. Review distinguishes actual failed checks, actionable findings and user-cancelled work. Keep bounded per-stage output and show run history for retries.
 
@@ -69,8 +76,8 @@ On browser disconnect the service continues queued work. On service restart relo
 ## Verification and release
 
 1. **Integrated LAN command.** Run `haze remote`, pair with the existing UI, launch two sessions, reconnect and verify terminal input, worker events and revoke. Verify the npm tarball and stage the Haze Build static mount change.
-2. **Operator and project files.** Register an anchor plus a second checkout, create and version a task, run the three stages, and exercise queue restart, stale edits, human input, cancellation, blocked review and checkout locking. Test against a deterministic Haze fixture before a live provider run.
+2. **Operator and project files.** Register an anchor plus a second checkout, create and version a task, run the seven-stage workflow, including a recorded Clarify skip, and exercise queue restart, stale edits, human input, cancellation, blocked review and checkout locking. Test against a deterministic Haze fixture before a live provider run.
 3. **VPS and WAN.** Pair a fresh service from outside its network. Close the browser while work runs, reconnect to the same stage, submit a human reply, reboot the VPS, then recover visible task state. Test host revocation, expired codes and relay interruption.
 4. **Review and cutover.** Test the published CLI with Haze Build on desktop, iPad and mobile. Document migration and rollback before marking the standalone package deprecated. Keep the old artifact available during the rollout.
 
-Open review decisions are the initial relay deployment, which stage transitions default to human approval, and whether the first reviewer-to-implementation retry is automatic per project or always explicit. Start with an explicit approval option after Planning and a bounded retry policy.
+Open review decisions are the initial relay deployment, which stage transitions default to human approval, and whether the first reviewer-to-implementation retry is automatic per project or always explicit. Start with an explicit approval option after Plan and a bounded retry policy.
