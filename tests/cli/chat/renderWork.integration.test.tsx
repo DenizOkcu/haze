@@ -67,6 +67,14 @@ it('does not re-run Markdown root chunking on re-renders that leave messages unt
   try {
     running = chatCommand({});
     await expect.poll(() => streams.stdout.writes.length).toBeGreaterThan(0);
+    // Startup and the turn must not interleave: the mocked startup sequence
+    // finalizes the session asynchronously (createSession) and then appends
+    // its status row. On slow CI runners that commit raced the turn's
+    // assistant message, so the settle baseline below was captured between
+    // the two transcript commits and the toggle assertion counted a phantom
+    // re-chunk. Waiting for the startup row pins both commits ahead of the
+    // turn: afterwards the only transcript change is the goal's message.
+    await expect.poll(() => stripAnsi(streams.stdout.writes.join(''))).toContain('New session started.');
     streams.stdin.write('summarize');
     await app!.waitUntilRenderFlush();
     streams.stdin.write('\r');
