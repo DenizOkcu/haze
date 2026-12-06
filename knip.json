@@ -3,7 +3,11 @@
   "project": [
     "src/**/*.{ts,tsx}",
     "tests/**/*.{ts,tsx}",
-    "scripts/**/*.mjs"
+    "scripts/**/*.mjs",
+    "remote-ui/client/**/*.{ts,tsx}"
+  ],
+  "ignore": [
+    "scripts/prepare-pty.mjs"
   ],
   "ignoreDependencies": [
     "@ai-sdk/provider",

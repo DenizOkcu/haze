@@ -11,6 +11,10 @@ import {runDoctor} from './commands/doctor.js';
 import {runPluginCommand} from './commands/pluginCommand.js';
 
 installBackgroundProcessSignalHandlers();
+if (process.env.HAZE_REMOTE_OBSERVER_SOCKET) {
+  const {initializeRemoteObserver} = await import('../remote/server/haze-observer/connection.js');
+  initializeRemoteObserver();
+}
 const version = readPackageVersion() ?? '0.0.0';
 const program = new Command();
 program
@@ -102,6 +106,10 @@ async function readStdinPrompt(): Promise<string | undefined> {
   return undefined;
 }
 
+program.command('remote')
+  .description('pair this computer with the Haze Build browser terminal')
+  .action(() => { throw new Error('Use haze remote followed by the remote options.'); });
+
 program.command('doctor')
   .description('print runtime provenance (version, commit, executable/runtime paths), verify build integrity, and show the capability registry')
   .action(async () => {
@@ -188,7 +196,11 @@ function sessionBuildProvenance(): {commit?: string; builtAt?: string} | undefin
   return {...(info?.commit ? {commit: info.commit} : {}), ...(info?.builtAt ? {builtAt: info.builtAt} : {})};
 }
 
-program.parseAsync().catch(async (error) => {
+const invocation = process.argv.slice(2);
+const execution = invocation[0] === 'remote' || (invocation[0] === 'help' && invocation[1] === 'remote')
+  ? import('../remote/server/cli.js').then(({runRemote}) => runRemote(invocation[0] === 'help' ? ['--help'] : invocation.slice(1), version))
+  : program.parseAsync();
+execution.catch(async (error) => {
   console.error(error instanceof Error ? error.message : error);
   await teardownBackgroundProcesses().catch(() => undefined);
   process.exit(1);

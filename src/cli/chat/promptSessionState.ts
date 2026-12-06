@@ -1,4 +1,5 @@
 import {useRef, useState} from 'react';
+import {remoteObserver} from '../../remote/server/haze-observer/connection.js';
 import type {PromptSession} from '../../llm/systemPrompt.js';
 import type {StoredReasoningSetting} from '../../core/agent/reasoningPolicy.js';
 
@@ -6,7 +7,7 @@ import type {StoredReasoningSetting} from '../../core/agent/reasoningPolicy.js';
  * The stable per-session PromptSession plus the per-model reasoning overrides
  * stored on it, extracted from `ChatScreen` (ARCH-05).
  */
-export function usePromptSession(sessionStartRef: React.MutableRefObject<Date>) {
+export function usePromptSession(sessionStartRef: React.MutableRefObject<Date>, sessionRef?: React.RefObject<{id: string} | undefined>) {
   // Stable PromptSession object across turns so per-session flags (the
   // context-fallback warning key) persist; rebuilt when a new session starts,
   // detected by sessionStartRef identity (the lifecycle controller replaces
@@ -26,6 +27,7 @@ export function usePromptSession(sessionStartRef: React.MutableRefObject<Date>) 
     if (promptSessionRef.current.identity !== sessionStartRef.current) {
       promptSessionRef.current = {identity: sessionStartRef.current, value: {start: sessionStartRef.current, cwd: process.cwd()}};
     }
+    remoteObserver()?.bindSession(promptSessionRef.current.value, sessionRef?.current?.id);
     return promptSessionRef.current.value;
   }
 
