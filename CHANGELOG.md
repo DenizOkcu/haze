@@ -1,15 +1,18 @@
 # Changelog
 
-## Unreleased
+## 1.9.0 - 2026-12-06
 
 ### Added
 
+- The workspace code graph is now language-agnostic: in addition to JavaScript/TypeScript it extracts Python, Go, Rust, Java, C, C++, C#, Ruby, PHP, Kotlin, Lua, and Bash from vendored tree-sitter WASM grammars, with per-language cross-file import resolution (Python relative imports, C/C++ quoted includes, Rust `crate::` paths, Java package paths, Ruby/PHP/Bash/Lua require-style imports) where the language has a file-based import system.
+- Code-graph tools are always available and refresh the graph before every call; `graphSearch` (find a symbol by name) and `graphOutline` (map a directory to its files and symbols) replace grep and listFiles for orientation. `grep` adds definition sites from the graph when the pattern names a symbol, and `listFiles` gains an `outline` mode. Graph answers seed only on specific terms, skip vendored and bundled code, and no longer list file-containment edges. Graphs are stored under `~/.haze/graphs/<path/to/project>/`, and a model that navigates only with listFiles/grep gets a one-time hint to use the graph.
 - Pasted images in the prompt: an image on the clipboard (sent by the terminal as a base64 paste) or pasted paths to image files are recognized, shown as `[Image #1]`, `[Image #2]`, … placeholders (numbered per session), and attached on submit. Limits follow the attachment rules: png, jpeg, gif, and webp, up to 5 MB per image and 4 per message.
 - `generateImage` tool: the agent can create an image with the active provider's image model preset and save it as a new PNG in the workspace. Requests are matched by provider endpoint (OpenAI, OpenRouter, xAI, Together, and Gemini presets; custom endpoints use the selected model), existing files are never overwritten, and ChatGPT subscription and haze.build providers are refused instead of falling back to another provider.
 
 ### Changed
 
 - Image attachments no longer have a capability gate: attached images are sent to the active model as-is, and a model without vision surfaces its own provider error. `capabilities.images` in `/provider` is an informational label shown in `/settings` only.
+- The public website serves a Markdown twin of every page plus an `llms.txt` index. This release also carries dependency and CI updates (Astro 7.4.14, SHA-pinned GitHub Actions, OSV scan relocation fix).
 
 ## 1.8.0 - 2026-11-25
 
@@ -24,8 +27,6 @@
 - `--print` as an alias of `--prompt`.
 - Curated Z.ai GLM-5.4 (1M context, 128K output): Coding Plan preset entry plus endpoint and model-catalog limits, so request budgeting no longer falls back to 128K.
 - Documented GLM-5.4 reasoning effort on Z.ai endpoints (`low`/`high`/`max`): `/reasoning` and the built-in default now apply instead of the provider's `max` default, and subagent workers run at `low`.
-- The workspace code graph is now language-agnostic: in addition to JavaScript/TypeScript it extracts Python, Go, Rust, Java, C, C++, C#, Ruby, PHP, Kotlin, Lua, and Bash from vendored tree-sitter WASM grammars, with per-language cross-file import resolution (Python relative imports, C/C++ quoted includes, Rust `crate::` paths, Java package paths, Ruby/PHP/Bash/Lua require-style imports) where the language has a file-based import system.
-- Code-graph tools are always available and refresh the graph before every call; `graphSearch` (find a symbol by name) and `graphOutline` (map a directory to its files and symbols) replace grep and listFiles for orientation. `grep` adds definition sites from the graph when the pattern names a symbol, and `listFiles` gains an `outline` mode. Graph answers seed only on specific terms, skip vendored and bundled code, and no longer list file-containment edges. Graphs are stored under `~/.haze/graphs/<path/to/project>/`, and a model that navigates only with listFiles/grep gets a one-time hint to use the graph.
 
 ### Changed
 

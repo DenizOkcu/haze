@@ -543,7 +543,11 @@ git tag vX.Y.Z
 git push origin main --tags   # the Release workflow publishes to npm with provenance
 ```
 
-## What's new in 1.8.0
+## What's new in 1.9.0
+
+The code graph is now language-agnostic — it extracts Python, Go, Rust, Java, C/C++, C#, Ruby, PHP, Kotlin, Lua, and Bash alongside JavaScript/TypeScript — and its `graph*` tools are always available and refresh before every call. Paste images into the prompt and they attach as `[Image #N]`; ask for a picture and the `generateImage` tool saves a new PNG in your workspace with the provider's image model. Image attachments no longer have a capability gate.
+
+### Changes in 1.8.0
 
 `! <command>` runs a shell command from the chat and lets the model react to its output; dedicated Git tools and on-demand Git, code graph, and LSP tool groups; a context-left percentage in the status bar; readline-style `Ctrl+W`/`U`/`K`/`A`/`E` line editing; a provider wizard where `Esc` steps back instead of quitting. Haze now requires Node.js 22.13 or newer.
 
