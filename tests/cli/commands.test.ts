@@ -11,6 +11,19 @@ vi.doMock('../../src/core/paths.js', () => ({
 }));
 const openPathSpy = vi.fn();
 vi.doMock('../../src/utils/openPath.js', () => ({openPath: openPathSpy}));
+// /init builds the workspace code graph for real — a full tree-sitter parse
+// of the whole checkout (fresh CI runners have no graph cache) that writes
+// the real user-home graph store and blows the 5s test timeout under load.
+// These tests assert turn/refresh/message wiring; the real extraction is
+// covered by tests/core/graph/.
+const buildWorkspaceGraphSpy = vi.fn(async () => ({
+  graph: {nodes: [{id: 'n1', kind: 'function', label: 'fixture', path: 'fixture.ts', line: 1}], edges: []},
+  files: 1,
+  durationMs: 1,
+  cachedFiles: 0,
+  parsedFiles: 1,
+}));
+vi.doMock('../../src/core/graph/buildGraph.js', () => ({buildWorkspaceGraph: buildWorkspaceGraphSpy}));
 const {handleSlashCommand} = await import('../../src/cli/commands/commands.js');
 
 afterAll(async () => {
