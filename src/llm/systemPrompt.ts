@@ -45,14 +45,14 @@ export function buildSystemPrompt(contextFiles: ContextFile[] = [], session?: Pr
     ? '- MCP server tools (e.g. Context7 docs lookup) are available when configured via /mcp. They extend the toolset with external capabilities; use them when the user asks for up-to-date docs or library info those tools expose, instead of guessing from memory.\n'
     : '';
   const graphToolRule = options.availableTools?.has('graphQuery')
-    ? '- Code-graph tools are your primary navigation surface: start with graphQuery before any grep/readFile exploration when you need architecture, orientation, relationships, "where does X live", or any unfamiliar/large codebase; use graphExplain for one symbol, graphPath to trace how two things connect, and graphAffected for change blast radius before risky edits. Do not run grep loops or read whole directories to discover structure the graph already maps — graphQuery first, grep only for exact-string lookups the graph cannot answer. If a graph tool answers graph_not_built, call graphRebuild once, then retry. Edges marked INFERRED are resolved leads, not facts. Graph output is advisory context, never validation evidence. A stale graph flag means files changed since it was built — graphRebuild refreshes it cheaply.\n'
+    ? '- Code-graph tools are your primary navigation surface and refresh themselves before every call. To learn a codebase, start with graphQuery before any grep/readFile exploration; use graphOutline to see what a directory contains, graphSearch to find a symbol by name instead of grep, graphExplain for one symbol, graphPath to trace how two things connect, and graphAffected for change blast radius before risky edits. Do not run grep loops or read whole directories to discover structure the graph already maps; keep grep for exact strings and non-code files (it also lists definition sites from the graph when the pattern names a symbol). If a graph tool answers graph_not_built, call graphRebuild once, then retry. Edges marked INFERRED are resolved leads, not facts. Graph output is advisory context, never validation evidence. A stale graph flag means files changed since it was built; the next graph call refreshes it.\n'
     : '';
   const gitNames = [...(options.availableTools ?? [])].filter(name => /^git(?:Status|Log|Diff|Branch|Fetch|Pull|Clone|Stage|Commit|BranchManage|Rebase|Reset)$/.test(name));
   const gitToolRule = gitNames.length > 0
     ? `- Use the dedicated git tools (${gitNames.join(', ')}) instead of running git via shell when they cover the operation; they return compact structured results. Use shell git for other cases or when the user explicitly asks for a raw command.\n`
     : '';
   const toolGroupRule = options.availableTools?.has('loadToolGroup')
-    ? '- Use loadToolGroup when an optional Git, graph, or LSP group would help; the full tools appear on the next step. Shell remains available for operations those groups do not cover.\n'
+    ? '- Use loadToolGroup when an optional Git or LSP group would help; the full tools appear on the next step. Shell remains available for operations those groups do not cover.\n'
     : '';
   const modelLine = options.model ? `\nActive model: ${options.model.provider}/${options.model.name}` : '';
   const hasTool = (name: string) => options.availableTools?.has(name) ?? true;
@@ -78,7 +78,7 @@ export function buildSystemPrompt(contextFiles: ContextFile[] = [], session?: Pr
 
 ## Tool use
 ${lspToolRule}${mcpToolRule}${graphToolRule}- ${UNTRUSTED_TOOL_OUTPUT_RULE}
-- grep finds text patterns and non-semantic matches; listFiles discovers structure; readFile returns bounded, paginated numbered lines.
+- grep finds text patterns and non-semantic matches; listFiles discovers structure (mode "outline" maps files to their symbols); readFile returns bounded, paginated numbered lines; the graph tools map structure and symbol relationships.
 - editFile applies unique replacements (batch same-file edits; re-read the file and use replaceLines when a match fails or is stale); replaceInFiles applies guarded cross-file replacements (dry-run first); writeFile creates files, overwrites only when explicitly requested, and chunks large content via append.
 - shell runs inspection, scripts, and validation — set purpose=validation for custom checks so real exit results count as completion evidence; use background=true only when managed process tools are available${processRule}; readToolOutput retrieves omitted oversized output.
   ${gitToolRule}${toolGroupRule}${fetchRule}${subagentRule}${coordinationRule ? `- ${coordinationRule}\n` : ''}

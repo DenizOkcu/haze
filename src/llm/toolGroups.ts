@@ -11,7 +11,7 @@ const GROUPED_TOOLS: Record<string, ToolGroup> = {
   gitStatus: 'git-read', gitLog: 'git-read', gitDiff: 'git-read', gitBranch: 'git-read',
   gitStage: 'git-write', gitCommit: 'git-write', gitBranchManage: 'git-write', gitRebase: 'git-write', gitReset: 'git-write',
   gitFetch: 'git-network', gitPull: 'git-network', gitClone: 'git-network',
-  graphQuery: 'graph', graphExplain: 'graph', graphPath: 'graph', graphAffected: 'graph', graphRebuild: 'graph',
+  graphQuery: 'graph', graphExplain: 'graph', graphPath: 'graph', graphAffected: 'graph', graphSearch: 'graph', graphOutline: 'graph', graphRebuild: 'graph',
   lspWorkspaceSymbols: 'lsp', lspSymbols: 'lsp', lspFindSymbol: 'lsp', lspDefinition: 'lsp', lspTypeDefinition: 'lsp',
   lspImplementation: 'lsp', lspReferences: 'lsp', lspRenameSymbol: 'lsp', lspSafeDeleteSymbol: 'lsp', lspDiagnostics: 'lsp', lspDiagnosticsForSymbol: 'lsp',
 };
@@ -22,7 +22,7 @@ export function toolGroup(name: string): ToolGroup | undefined {
 
 /** Semantic-navigation and orientation requests (shared by request seeding and tool selection). */
 export const LSP_REQUEST_PATTERN = /\b(rename|refactor|move|symbols?|definitions?|references|usages?|impact|blast radius|navigate|navigation|semantic|callers?)\b/;
-export const GRAPH_REQUEST_PATTERN = /\b(architecture|structure|how (?:does|do)|relationships?|dependenc\w*|affected|explore|understand|overview|graph|codebase|unfamiliar|orient\w*|large)\b/;
+const GRAPH_REQUEST_PATTERN = /\b(architecture|structure|how (?:does|do)|relationships?|dependenc\w*|affected|explore|understand|overview|graph|codebase|unfamiliar|orient\w*|large)\b/;
 
 /** Seed groups for clear requests; ambiguous needs can use loadToolGroup. */
 export function groupsForRequest(request: string): Set<ToolGroup> {

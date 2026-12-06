@@ -112,7 +112,7 @@ describe('assembleRequestContext', () => {
     expect(result.systemPrompt).toContain('fetch reads');
   });
 
-  it('gates LSP and graph tool groups on request intent', async () => {
+  it('gates the LSP group on request intent but always exposes the graph group', async () => {
     mocks.readSettings.mockResolvedValue(settings);
     mocks.loadSkillRegistry.mockResolvedValue({skills: new Map()});
     mocks.installedLspServers.mockResolvedValue([{name: 'typescript', command: 'x', extensions: ['.ts']}]);
@@ -120,10 +120,15 @@ describe('assembleRequestContext', () => {
 
     const plain = await assembleRequestContext({request: 'Fix the off-by-one in the parser.', contextFiles: [], model: fakeModel});
     expect(plain.availableTools.lspDefinition).toBeUndefined();
-    expect(plain.availableTools.graphQuery).toBeUndefined();
+    // The graph is the primary navigation surface; a model cannot prefer a
+    // tool it never sees, so it is present for every kind of request.
+    expect(plain.availableTools.graphQuery).toBeDefined();
+    expect(plain.availableTools.graphSearch).toBeDefined();
+    expect(plain.availableTools.graphOutline).toBeDefined();
+    expect(plain.toolCategories.get('graphQuery')).toBe('builtin');
     expect(plain.toolCategories.get('lspDefinition')).toBeUndefined();
     expect(plain.systemPrompt).not.toContain('lspWorkspaceSymbols');
-    expect(plain.systemPrompt).not.toContain('primary navigation surface');
+    expect(plain.systemPrompt).toContain('primary navigation surface');
 
     const semantic = await assembleRequestContext({request: 'Rename this function across all references and show the architecture of the module.', contextFiles: [], model: fakeModel});
     expect(semantic.availableTools.lspDefinition).toBeDefined();

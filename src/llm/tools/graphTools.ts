@@ -1,6 +1,6 @@
 /**
  * The code-graph tool set (`graphQuery`, `graphExplain`, `graphPath`,
- * `graphAffected`, `graphRebuild`) over the persistent workspace symbol graph
+ * `graphAffected`, `graphSearch`, `graphOutline`, `graphRebuild`) over the persistent workspace symbol graph
  * built by `core/graph`.
  *
  * The graph is a deterministic AST-derived map of the codebase: querying it
@@ -16,16 +16,23 @@ import {buildGraphIndex, type GraphEdge, type GraphIndex} from '../../core/graph
 import {graphStatus, graphStoreFor} from '../../core/graph/store.js';
 import {findNodeCandidates, queryGraph, renderPath, shortestPath} from '../../core/graph/query.js';
 import {affectedBySymbol} from '../../core/graph/analyze.js';
-import {buildWorkspaceGraph} from '../../core/graph/buildGraph.js';
+import {buildWorkspaceGraph, ensureGraphInBackground} from '../../core/graph/buildGraph.js';
+import {buildOutline, searchSymbols} from '../../core/graph/lookup.js';
 
 type GraphLoad =
   | {ok: true; index: GraphIndex; stale: boolean}
   | {ok: false; error: string; reasonCode: 'graph_not_built' | 'graph_unavailable'; suggestedNextStep: string};
 
-/** Load the stored graph and index it, with a signature-based staleness check. */
+/**
+ * Bring the stored graph up to date, index it, and report any remaining
+ * staleness. Every graph call refreshes first: an incremental build that joins
+ * the startup build while it is still running and, on an unchanged tree, only
+ * pays the workspace walk. A refresh that fails falls back to the stored graph.
+ */
 async function loadGraphIndex(): Promise<GraphLoad> {
   const store = graphStoreFor(workspaceRoot());
   try {
+    await ensureGraphInBackground();
     const status = await graphStatus(store);
     if (!status.exists) {
       return {
@@ -100,7 +107,9 @@ export const graphTools: ToolSet = {
       }
       const node = candidates[0]!;
       const index = loaded.index;
-      const describe = (edges: GraphEdge[], direction: 'out' | 'in') => edges.map(edge => {
+      // `defines` (file contains symbol) is containment, not a relationship a
+      // reader can act on; it made up most of every symbol's incoming list.
+      const describe = (edges: GraphEdge[], direction: 'out' | 'in') => edges.filter(edge => edge.relation !== 'defines').map(edge => {
         const other = index.nodes.get(direction === 'out' ? edge.target : edge.source);
         const at = edge.line ? ` (${edge.file}:${edge.line})` : '';
         return other ? `${edge.relation} [${edge.confidence}] ${other.label} (${other.kind} ${other.file}:${other.line})${at}` : undefined;
@@ -168,8 +177,60 @@ export const graphTools: ToolSet = {
     },
   }),
 
+  graphSearch: tool({
+    description: 'Find symbols by name in the workspace code graph: exact matches first, then prefixes and substrings, each with kind, definition file:line and relation count. Use instead of grep to locate a function, class, method or type you know the name of; filter by kind to separate a definition from same-named fields. Read-only.',
+    inputSchema: z.object({
+      query: z.string().min(1).describe('Symbol name or name fragment, e.g. "usesPatientIdleWindow" or "Classifier"'),
+      kind: z.enum(['function', 'class', 'method', 'type', 'field']).optional().describe('Restrict to one symbol kind'),
+      limit: z.number().int().min(1).max(50).default(20).describe('Maximum matches'),
+    }),
+    execute: async ({query, kind, limit}) => {
+      const loaded = await loadGraphIndex();
+      if (!loaded.ok) return graphNotBuilt('graphSearch', loaded);
+      try {
+        const matches = searchSymbols(loaded.index, query, {kind, limit});
+        return {
+          ok: true,
+          toolName: 'graphSearch',
+          query,
+          matches,
+          truncated: matches.length >= limit,
+          ...(matches.length === 0 ? {hint: 'No indexed symbol matches. The name may live in an unsupported language, a vendored or bundled file, or a file changed since the last build; fall back to grep.'} : {}),
+          ...graphMeta(loaded),
+        };
+      } catch (error) {
+        return {ok: false, toolName: 'graphSearch', error: error instanceof Error ? error.message : String(error), recoverable: true, suggestedNextStep: 'Retry with a shorter name fragment, or use grep.'};
+      }
+    },
+  }),
+
+  graphOutline: tool({
+    description: 'Map a directory of the workspace from the code graph: each subdirectory with its source files and the classes, functions, methods and types they define. Use instead of listFiles plus readFile for orientation — it shows what each file contains in one call. Read-only.',
+    inputSchema: z.object({
+      path: z.string().default('.').describe('Directory path relative to the workspace; defaults to the workspace root'),
+      maxDirectories: z.number().int().min(1).max(100).default(40).describe('Maximum subdirectories to return'),
+    }),
+    execute: async ({path: dirPath, maxDirectories}) => {
+      const loaded = await loadGraphIndex();
+      if (!loaded.ok) return graphNotBuilt('graphOutline', loaded);
+      try {
+        const outline = buildOutline(loaded.index, {path: dirPath, maxDirectories});
+        return {
+          ok: true,
+          toolName: 'graphOutline',
+          path: dirPath,
+          ...outline,
+          ...(outline.totalFiles === 0 ? {hint: 'No indexed source files under this path. It may be unsupported, vendored or bundled; fall back to listFiles.'} : {}),
+          ...graphMeta(loaded),
+        };
+      } catch (error) {
+        return {ok: false, toolName: 'graphOutline', error: error instanceof Error ? error.message : String(error), recoverable: true, suggestedNextStep: 'Retry with the workspace root ("."), or use listFiles.'};
+      }
+    },
+  }),
+
   graphRebuild: tool({
-    description: 'Build or incrementally refresh the workspace code graph (deterministic tree-sitter extraction, no LLM cost; incremental rebuilds only re-parse changed files). Needed once before graphQuery/graphExplain/graphPath/graphAffected work, and after large refactors.',
+    description: 'Rebuild the workspace code graph now and report its size (deterministic tree-sitter extraction, no LLM cost). Rarely needed: the graph is built when haze starts and every graph call refreshes it incrementally first. Use only when a graph answer looks wrong or incomplete, or after a large refactor.',
     inputSchema: z.object({
       force: z.boolean().default(false).describe('Force a full rebuild even when the graph looks healthy (e.g. after mass file deletion)'),
     }),

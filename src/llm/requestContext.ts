@@ -1,5 +1,5 @@
 import type {ToolSet} from 'ai';
-import {createToolGroupLoader, GRAPH_REQUEST_PATTERN, groupsForRequest, LSP_REQUEST_PATTERN, toolGroup, type ToolGroup} from './toolGroups.js';
+import {createToolGroupLoader, groupsForRequest, LSP_REQUEST_PATTERN, toolGroup, type ToolGroup} from './toolGroups.js';
 import {hazeTools} from './hazeTools.js';
 import {createImageGenerationTool} from './tools/imageGenerationTool.js';
 import {buildLspTools, createPostMutationDiagnostics} from './lspTools.js';
@@ -52,10 +52,11 @@ function selectToolsForRequest(tools: ToolSet, request?: string, groups: Readonl
   const includeFetch = /https?:\/\/|\b(web|online|fetch|current docs?|api docs?|library docs?|research)\b/.test(lower);
   const includeProcess = /\b(background|server|serve|daemon|watch(?:er)?|long-running|process|dev server)\b/.test(lower);
   const includeSubagent = /\b(subagents?|agents?|fleet|parallel|delegate|orchestrat\w*|multi-agent|review|audit|compare)\b/.test(lower);
-  // Semantic-navigation tool groups only pay off for orientation/refactor requests;
-  // grep/readFile remain available for everything else.
+  // LSP only pays off for orientation/refactor requests. The graph group is
+  // always exposed: the graph is the primary navigation surface and a model
+  // cannot choose a tool it never sees (grep/readFile remain available regardless).
   const includeLsp = LSP_REQUEST_PATTERN.test(lower);
-  const includeGraph = GRAPH_REQUEST_PATTERN.test(lower);
+  const includeGraph = true;
   const isConditionalBuiltin = (name: string) => ['fetch', 'process', 'subagent'].includes(name) || toolGroup(name) != null;
   return Object.fromEntries(Object.entries(tools).filter(([name]) =>
     ALWAYS_AVAILABLE_TOOLS.has(name)

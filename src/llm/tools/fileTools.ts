@@ -23,6 +23,23 @@ import {WRITE_FILE_CHUNK_BYTES} from '../../core/agent/budgets.js';
 import {readUtf8LinesPage, readUtf8Prefix} from '../../core/io/boundedRead.js';
 import {assertReadableTextFile, readFailureRecovery} from './readRecovery.js';
 import {replaceInFiles} from './replaceInFiles.js';
+import {buildOutline, definitionNameFromPattern, definitionSites} from '../../core/graph/lookup.js';
+import {storedGraphIndex} from './graphLookup.js';
+
+/**
+ * Definition sites for the symbol a grep pattern names, read from the stored
+ * code graph. Best-effort and never triggers a build: a workspace without a
+ * graph, or a pattern that is not a definition search, yields no extra field
+ * and grep answers exactly as before.
+ */
+async function definitionAugmentation(pattern: string): Promise<{definitions?: ReturnType<typeof definitionSites>}> {
+  const name = definitionNameFromPattern(pattern);
+  if (!name || name.length < 3) return {};
+  const index = await storedGraphIndex();
+  if (!index) return {};
+  const definitions = definitionSites(index, name);
+  return definitions.length > 0 ? {definitions} : {};
+}
 
 /**
  * The workspace file tools (`listFiles`, `readFile`, `grep`,
@@ -44,17 +61,18 @@ function mutationDiffFields(filePath: string, fullDiff: ToolDiffLine[]) {
 
 export const fileTools: ToolSet = {
   listFiles: tool({
-    description: 'List workspace files/directories with pagination. Prefer this to shell for discovery.',
+    description: 'List workspace files/directories with pagination, or map a directory with mode "outline": each subdirectory with its source files and the classes/functions/types they define, from the code graph. Use outline for orientation and names to check what exists. Prefer this to shell for discovery.',
     contextSchema: hazeToolContextSchema,
     inputSchema: z.object({
       path: z.string().default('.').describe('Directory path relative to the current workspace'),
+      mode: z.enum(['names', 'outline']).default('names').describe('names lists entries; outline maps subdirectories to their files and defined symbols (code graph)'),
       recursive: z.boolean().default(false).describe('Whether to list files recursively'),
       maxEntries: z.number().int().positive().max(500).default(100).describe('Maximum number of entries to return'),
       cursor: z.string().optional().describe('Pagination cursor from a previous listFiles result. Continue after that entry.'),
       includeIgnored: z.boolean().default(false).describe('Include .gitignored paths only when needed'),
       includeSizes: z.boolean().default(false).describe('Include file byte sizes only when needed; omitted by default for compact output'),
     }),
-    execute: async ({path: dirPath, recursive, maxEntries, cursor, includeIgnored, includeSizes}, context) => runDedupedTool('listFiles', {path: dirPath, recursive, maxEntries, cursor, includeIgnored, includeSizes}, context, async () => {
+    execute: async ({path: dirPath, mode, recursive, maxEntries, cursor, includeIgnored, includeSizes}, context) => runDedupedTool('listFiles', {path: dirPath, mode, recursive, maxEntries, cursor, includeIgnored, includeSizes}, context, async () => {
       try {
         let absolutePath: string;
         try {
@@ -69,6 +87,14 @@ export const fileTools: ToolSet = {
             return {ok: false, toolName: 'listFiles', path: dirPath, error: message, reasonCode: 'outside_workspace' as const, recoverable: true, suggestedNextStep: 'Use a workspace-relative path, or ask the user to mention the outside path explicitly so it can be read directly.'};
           }
           throw error;
+        }
+        if (mode === 'outline') {
+          const scopedContext = await discoverScopedContext(dirPath, context);
+          const index = await storedGraphIndex();
+          if (!index) {
+            return withScopedContext({ok: false, toolName: 'listFiles', path: dirPath, mode, reasonCode: 'graph_not_built' as const, error: 'No code graph for this workspace yet.', recoverable: true, suggestedNextStep: 'Retry with mode "names", or call graphRebuild.'}, scopedContext);
+          }
+          return withScopedContext({ok: true, toolName: 'listFiles', path: dirPath, mode, ...buildOutline(index, {path: dirPath, maxDirectories: Math.min(Math.max(maxEntries || 100, 1), 100)})}, scopedContext);
         }
         const entries: string[] = [];
         let ignoredSkipped = 0;
@@ -191,7 +217,7 @@ export const fileTools: ToolSet = {
   }),
 
   grep: tool({
-    description: 'Regex search workspace files with structured, globally capped results. Prefer this to reading files one by one.',
+    description: 'Regex search workspace files with structured, globally capped results. When the pattern names a symbol ("function foo", "const bar =" or a bare identifier), the result also lists its definition sites from the code graph, so one call shows where it is defined and where the text occurs. Prefer this to reading files one by one.',
     contextSchema: hazeToolContextSchema,
     inputSchema: z.object({
       pattern: z.string().min(1).describe('Regex pattern'),
@@ -227,8 +253,9 @@ export const fileTools: ToolSet = {
         if (result.code !== 0 && result.code !== 1 && !result.capped) throw new Error(result.stderr || `ripgrep exited with code ${result.code}`);
 
         const scopedContext = await discoverScopedContext(searchPath, context);
+        const graphDefinitions = await definitionAugmentation(pattern);
         if (!stdout) {
-          return withScopedContext({pattern, path: searchPath, glob: glob ?? null, caseInsensitive, matches: [], totalMatches: 0, truncated: false}, scopedContext);
+          return withScopedContext({pattern, path: searchPath, glob: glob ?? null, caseInsensitive, matches: [], totalMatches: 0, truncated: false, ...graphDefinitions}, scopedContext);
         }
 
         const parsed = parseRipgrepJsonStream(stdout, maxMatches, contextLines, absolute => path.relative(workspaceRoot(), absolute));
@@ -248,6 +275,7 @@ export const fileTools: ToolSet = {
           path: searchPath,
           glob: glob ?? null,
           caseInsensitive,
+          ...graphDefinitions,
           matches: compacted.matches,
           totalMatches,
           returnedMatches,
