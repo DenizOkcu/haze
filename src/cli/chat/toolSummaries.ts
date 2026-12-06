@@ -147,7 +147,7 @@ function toolResultSummaryText(event: {success: boolean; output?: unknown; error
   if (typeof output?.answer === 'string' && typeof output?.graph === 'object') {
     // graphQuery/graphPath answers
     const stale = (output.graph as {stale?: unknown}).stale === true ? ' · stale graph' : '';
-    const seeds = typeof output.seeds === 'number' ? `${output.seeds} seed${output.seeds === 1 ? '' : 's'}` : typeof output.hops === 'number' ? `${output.hops} hop${output.hops === 1 ? '' : 's'}` : '';
+    const seeds = typeof output.seedCount === 'number' ? `${output.seedCount} seed${output.seedCount === 1 ? '' : 's'}` : typeof output.hops === 'number' ? `${output.hops} hop${output.hops === 1 ? '' : 's'}` : '';
     return `${seeds}${stale}: ${compact(output.answer, 120)}`;
   }
   if (Array.isArray(output?.affected) && typeof output.symbol === 'string') {

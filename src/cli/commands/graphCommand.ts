@@ -8,7 +8,7 @@
  */
 import {buildGraphIndex} from '../../core/graph/model.js';
 import {deleteGraph, graphStatus, graphStoreFor} from '../../core/graph/store.js';
-import {buildWorkspaceGraph} from '../../core/graph/buildGraph.js';
+import {awaitGraphBuildIdle, buildWorkspaceGraph} from '../../core/graph/buildGraph.js';
 import {renderGraphReport} from '../../core/graph/analyze.js';
 import {workspaceRoot} from '../../utils/path.js';
 import type {CommandContext, CommandResult} from './commands.js';
@@ -31,6 +31,8 @@ export async function handleGraphCommand(args: string, ctx: CommandContext): Pro
   }
 
   if (arg === 'delete') {
+    // A build still in flight would recreate the store right after the delete.
+    await awaitGraphBuildIdle();
     const removed = await deleteGraph(store);
     ctx.addSystemMessage(removed
       ? 'Deleted the code graph for this workspace. Run /graph to rebuild it.'
@@ -55,6 +57,7 @@ export async function handleGraphCommand(args: string, ctx: CommandContext): Pro
       stale: false,
     });
     ctx.addSystemMessage(report);
+    if (result.walkCappedAt) ctx.addSystemMessage(`Note: the workspace walk stopped at ${result.walkCappedAt} entries; the graph is partial.`);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     ctx.addSystemMessage(`Code graph build failed: ${message}`);

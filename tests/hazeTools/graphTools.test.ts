@@ -15,6 +15,8 @@ vi.mock('../../src/core/paths.js', async (importOriginal) => ({
 import {graphTools} from '../../src/llm/tools/graphTools.js';
 import {fileTools} from '../../src/llm/tools/fileTools.js';
 import {resetStoredGraphCache} from '../../src/llm/tools/graphLookup.js';
+import {noteGraphMutation} from '../../src/core/graph/buildGraph.js';
+import {graphStoreFor} from '../../src/core/graph/store.js';
 
 const call = (tool: keyof typeof graphTools, input: Record<string, unknown>) =>
   graphTools[tool].execute!(input, {toolCallId: '1', messages: []}) as Promise<Record<string, unknown>>;
@@ -50,14 +52,71 @@ describe('graph tools', () => {
     await fs.access(path.join(expected, 'graph.json'));
   });
 
-  it('refresh before every call picks up files created after the previous query', async () => {
+  it('ambiguous lookups pick the source symbol and report the alternatives', async () => {
+    await fs.mkdir(path.join(workspace, 'src'), {recursive: true});
+    await fs.mkdir(path.join(workspace, 'tests'), {recursive: true});
+    await fs.writeFile(path.join(workspace, 'src', 'run.ts'), 'export function run() {}\n');
+    await fs.writeFile(path.join(workspace, 'tests', 'run.test.ts'), 'export function run() {}\n');
+
+    const explained = await call('graphExplain', {symbol: 'run'});
+    expect(explained).toMatchObject({
+      ok: true,
+      node: {label: 'run', file: 'src/run.ts'},
+      note: expect.stringContaining('matches 2 symbols'),
+      alternatives: [{label: 'run', kind: 'function', file: 'tests/run.test.ts', line: 1}],
+    });
+    const narrowed = await call('graphExplain', {symbol: 'run', file: 'tests/run.test.ts'});
+    expect(narrowed).toMatchObject({ok: true, node: {file: 'tests/run.test.ts'}});
+    expect(narrowed).not.toHaveProperty('note');
+    expect(narrowed).not.toHaveProperty('alternatives');
+    await fs.writeFile(path.join(workspace, 'src', 'main.ts'), 'import {run} from "./run.js";\nrun();\n');
+    // Raw fs writes bypass the tool wrapper that notes mutations; do it by hand here.
+    noteGraphMutation();
+    expect(await call('graphPath', {from: 'run', to: 'main', toFile: 'src/main.ts'})).toMatchObject({
+      ok: true,
+      from: 'run',
+      to: 'main.ts',
+      hops: 1,
+      notes: [expect.stringContaining('from: "run" matches 2 symbols')],
+    });
+  });
+
+  it('a noted mutation ends the freshness window so the next call picks up new files', async () => {
     expect(await call('graphExplain', {symbol: 'greet'})).toMatchObject({ok: true});
     expect((await call('graphExplain', {symbol: 'later'})).error).toContain('No graph node matches');
 
     await fs.writeFile(path.join(workspace, 'b.ts'), 'export function later() {\n  return 2;\n}\n');
+    noteGraphMutation(); // what every mutating tool wrapper does on success
     const refreshed = await call('graphExplain', {symbol: 'later'});
     expect(refreshed).toMatchObject({ok: true, graph: {stale: false}});
     expect(refreshed.error).toBeUndefined();
+  });
+
+  it('a second graph call inside the freshness window does not rebuild', async () => {
+    const first = await call('graphSearch', {query: 'greet'});
+    expect(first).toMatchObject({ok: true, refresh: {ok: true}});
+    // process.cwd() is the real path (macOS resolves /var to /private/var).
+    const graphPath = graphStoreFor(process.cwd()).graphPath;
+    const before = (await fs.stat(graphPath)).mtimeMs;
+    // An unnoted change is invisible for up to the freshness window …
+    await fs.writeFile(path.join(workspace, 'c.ts'), 'export function unseen() {}\n');
+    expect((await call('graphExplain', {symbol: 'unseen'})).error).toContain('No graph node matches');
+    expect((await fs.stat(graphPath)).mtimeMs).toBe(before);
+  });
+
+  it('reports a failed refresh truthfully instead of blaming changed files', async () => {
+    const many = Array.from({length: 300}, (_, i) => `export function f${i}a() {}\nexport function f${i}b() {}\n`).join('\n');
+    await fs.writeFile(path.join(workspace, 'big.ts'), many);
+    expect(await call('graphRebuild', {})).toMatchObject({ok: true});
+    await fs.rm(path.join(workspace, 'big.ts'));
+    // The next refresh would drop almost every node: the shrink guard refuses it.
+    const result = await call('graphSearch', {query: 'greet'});
+    expect(result).toMatchObject({
+      ok: true,
+      refresh: {ok: false, error: expect.stringContaining('Refusing to shrink')},
+      note: expect.stringContaining('Run graphRebuild with force if the file loss is intentional.'),
+    });
+    expect(result).not.toHaveProperty('staleNote');
   });
 });
 
@@ -69,11 +128,50 @@ describe('graph discovery tools', () => {
     expect(await call('graphSearch', {query: 'nothingNamedThis'})).toMatchObject({ok: true, matches: [], hint: expect.stringContaining('fall back to grep')});
   });
 
+  it('graphQuery reports structured seeds next to the seed count', async () => {
+    const result = await call('graphQuery', {question: 'greet'});
+    expect(result).toMatchObject({
+      ok: true,
+      seedCount: expect.any(Number),
+      seeds: expect.arrayContaining([expect.objectContaining({label: 'greet', kind: 'function', file: 'a.ts', line: 1})]),
+    });
+    expect(result.seeds).toHaveLength(result.seedCount);
+    expect(result).not.toHaveProperty('hint');
+  });
+
   it('graphOutline maps the workspace files to the symbols they define', async () => {
     const result = await call('graphOutline', {path: '.'});
     expect(result).toMatchObject({ok: true, toolName: 'graphOutline', totalFiles: 1, truncated: false});
     expect(result.directories).toEqual([{path: '.', files: 1, entries: [{file: 'a.ts', symbols: ['greet']}]}]);
     expect(await call('graphOutline', {path: 'nope'})).toMatchObject({ok: true, totalFiles: 0, hint: expect.stringContaining('listFiles')});
+  });
+
+  it('graphOutline limits are inputs, so truncation has a remedy', async () => {
+    for (const name of ['one', 'two']) await fs.writeFile(path.join(workspace, `${name}.ts`), `export function ${name}A() {}\nexport function ${name}B() {}\n`);
+    noteGraphMutation();
+    const cut = await call('graphOutline', {path: '.', maxFilesPerDirectory: 2, maxSymbolsPerFile: 1});
+    // Two files per directory, one symbol per file: `two.ts` and `oneB` are cut.
+    expect(cut.directories).toEqual([{path: '.', files: 3, entries: [{file: 'a.ts', symbols: ['greet']}, {file: 'one.ts', symbols: ['oneA']}]}]);
+    expect(cut.truncated).toBe(true);
+    const raised = await call('graphOutline', {path: '.', maxFilesPerDirectory: 5, maxSymbolsPerFile: 2});
+    // 3 files and 2 symbols fit: raising the limits clears `truncated`.
+    expect(raised).toMatchObject({ok: true, truncated: false, directories: [{path: '.', files: 3, entries: [
+      {file: 'a.ts', symbols: ['greet']},
+      {file: 'one.ts', symbols: ['oneA', 'oneB']},
+      {file: 'two.ts', symbols: ['twoA', 'twoB']},
+    ]}]});
+  });
+
+  it('graphAffected states its floor caveat on non-empty results too', async () => {
+    await fs.writeFile(path.join(workspace, 'c.ts'), 'import {greet} from "./a.js";\nexport function caller() { greet(); }\n');
+    noteGraphMutation();
+    const affected = await call('graphAffected', {symbol: 'greet'});
+    expect(affected).toMatchObject({
+      ok: true,
+      affected: expect.arrayContaining([{label: 'caller', kind: 'function', file: 'c.ts', depth: 1, via: 'calls [INFERRED] at c.ts:2'}]),
+      caveat: expect.stringContaining('treat this as a floor'),
+    });
+    expect(affected).not.toHaveProperty('hint');
   });
 
   it('grep lists definition sites from the graph when the pattern names a symbol', async () => {

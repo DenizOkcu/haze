@@ -3,6 +3,7 @@ import {changedPathsFromTool, isMutatingCapability} from '../../core/agent/toolC
 import {readScopedContextFilesForPath, projectInstructionsBlocks, type ContextFile} from '../../config/contextFiles.js';
 import {workspacePathKey, workspaceRoot} from '../../utils/path.js';
 import {isFailedToolOutput, requiresReadFileRecovery, toolInputField} from '../../core/agent/toolResults.js';
+import {noteGraphMutation} from '../../core/graph/buildGraph.js';
 import {HazeToolError} from './failures.js';
 import {hazeContext, isHazeToolContext, type HazeToolContext, type PostMutationDiagnostics, type ToolExecutionContext} from './toolContextState.js';
 
@@ -223,7 +224,11 @@ export async function runDedupedTool<T>(toolName: string, input: unknown, contex
     const result = await promise;
     if (isFailedToolOutput(result)) {
       // Network Git may update refs or files before failing (e.g. conflicts).
-      if (['gitFetch', 'gitPull', 'gitClone'].includes(toolName)) ctx.mutationEpoch += 1;
+      // Both also end the code graph's freshness window: the tree may have changed.
+      if (['gitFetch', 'gitPull', 'gitClone'].includes(toolName) || isMutatingTool(toolName)) {
+        ctx.mutationEpoch += 1;
+        noteGraphMutation();
+      }
       if (isMutatingTool(toolName) && mutationPathKey && requiresReadFileRecovery(result)) {
         ctx.failedMutationPaths.add(mutationPathKey);
         const reasonCode = typeof result === 'object' && result != null && 'reasonCode' in result ? result.reasonCode as import('../../core/toolResultTypes.js').ToolFailureReasonCode | undefined : undefined;
@@ -235,6 +240,8 @@ export async function runDedupedTool<T>(toolName: string, input: unknown, contex
     if (toolName === 'readFile' && mutationPathKey) ctx.pathsReadAfterFailedMutation.add(mutationPathKey);
     if (isMutatingTool(toolName)) {
       ctx.mutationEpoch += 1;
+      // The code graph's freshness window ends with the mutation, not 10 s later.
+      noteGraphMutation();
       if (mutationPathKey) {
         ctx.failedMutationPaths.delete(mutationPathKey);
         ctx.failedMutationReasons.delete(mutationPathKey);
