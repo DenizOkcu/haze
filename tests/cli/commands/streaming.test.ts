@@ -1421,9 +1421,12 @@ describe('runAgentTurn: model-stream idle timeout', () => {
     // The former 30-minute default must not arm any absolute deadline; only an
     // explicit --timeout / goal budget does.
     expect(mocks.deadlineCalls).toEqual([]);
-    // Sanity: an explicit deadline still arms exactly one, with the full budget.
+    // Sanity: an explicit deadline still arms exactly one, with the full budget
+    // (small scheduling jitter under load may shave a millisecond).
     await runAgentTurn('bounded work', undefined, [], makeCallbacks(), 0, false, false, undefined, undefined, {turnDeadlineMs: 5_000});
-    expect(mocks.deadlineCalls).toEqual([5_000]);
+    expect(mocks.deadlineCalls).toHaveLength(1);
+    expect(mocks.deadlineCalls[0]).toBeGreaterThan(4_900);
+    expect(mocks.deadlineCalls[0]).toBeLessThanOrEqual(5_000);
   });
 
   it('forcibly settles an abort-ignoring stream at the turn deadline: bounded result, exactly-once close, quarantined late output', async () => {

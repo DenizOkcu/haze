@@ -73,7 +73,16 @@ it('does not re-run Markdown root chunking on re-renders that leave messages unt
     await expect.poll(() => stripAnsi(streams.stdout.writes.join(''))).toContain('Second paragraph');
     await app!.waitUntilRenderFlush();
     expect(fixture.goal.mock.calls.length).toBe(1);
-    const settled = chunks.mock.calls.length;
+    // CI runners can still be settling the first message render when its text
+    // appears; wait for root chunking to stop before snapshotting so the
+    // comparison below covers only toggle-driven re-renders.
+    let settled = 0;
+    for (let round = 0; round < 20; round++) {
+      await app!.waitUntilRenderFlush();
+      const calls = chunks.mock.calls.length;
+      if (calls === settled && calls > 0) break;
+      settled = calls;
+    }
     expect(settled).toBeGreaterThan(0);
     // Ctrl+O toggles the task bar: twenty re-renders that change no message.
     for (let index = 0; index < 20; index++) {
