@@ -17,6 +17,8 @@ export interface Definition {
   name: string;
   kind: GraphNodeKind;
   line: number;
+  /** 1-based line of the last line of the declaration (inclusive); symbols are extents, not points. */
+  endLine: number;
   owner?: string;
 }
 
@@ -25,6 +27,7 @@ export interface ExtractedSymbol {
   name: string;
   kind: GraphNodeKind;
   line: number;
+  endLine: number;
   /** Enclosing class name for methods/fields; absent on top-level symbols. */
   owner?: string;
 }
@@ -52,7 +55,12 @@ export interface CallSite {
   line: number;
   /** True for `this.x()` / `self.x()` calls; resolvable only against the enclosing class. */
   thisCall?: boolean;
+  /** Receiver identifier of a member call (`ns.fn()`); binds only when it names a namespace import. */
+  namespace?: string;
 }
+
+/** A use of a name that is not a call: TSX component usage (`<Foo />`). */
+export type ReferenceSite = Pick<CallSite, 'name' | 'line'>;
 
 export interface HeritageEntry {
   /** Superclass/interface/trait name as written. */
@@ -67,6 +75,8 @@ export interface FileExtraction {
   imports: FileImport[];
   calls: CallSite[];
   heritage: HeritageEntry[];
+  /** Non-call uses of names that may be imported bindings (TSX components). */
+  references: ReferenceSite[];
   /** Names exported for other files (declaration name or explicit export list). */
   exports: string[];
 }
@@ -77,6 +87,8 @@ export interface LanguageProfile {
   imports(root: TreeNode): FileImport[];
   calls(root: TreeNode): CallSite[];
   heritage(root: TreeNode): HeritageEntry[];
+  /** Optional non-call references to possibly-imported names (TSX component usage). */
+  references?(root: TreeNode): ReferenceSite[];
   /** Names importable from this file by other files. */
   exports(root: TreeNode, localNames: Set<string>): string[];
   /**
@@ -99,6 +111,11 @@ export function walkNamed(node: TreeNode, visit: (node: TreeNode) => void): void
 
 export function lineOf(node: TreeNode): number {
   return node.startPosition.row + 1;
+}
+
+/** 1-based, inclusive last line of a node. */
+export function endLineOf(node: TreeNode): number {
+  return node.endPosition.row + 1;
 }
 
 export function firstNamed(node: TreeNode, type: string): TreeNode | undefined {

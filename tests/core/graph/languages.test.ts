@@ -26,6 +26,31 @@ describe('language-agnostic graph support', () => {
     await expect(extractFile('README.md', '# hi')).rejects.toThrow('No graph grammar for .md');
   });
 
+  it('sets endLine on every extracted symbol in every language', async () => {
+    const sources: Record<string, string> = {
+      'src/a.ts': 'export function f() {\n  return 1;\n}\n',
+      'src/a.py': 'class A:\n    def f(self):\n        return 1\n',
+      'src/a.go': 'package a\n\nfunc f() {\n}\n',
+      'src/a.rs': 'pub struct S {\n    pub n: u8,\n}\nimpl S {\n    pub fn f(&self) {}\n}\n',
+      'src/A.java': 'class A {\n    int n;\n    void f() {}\n}\n',
+      'src/a.c': 'struct S { int n; };\nint f(void) {\n  return 1;\n}\n',
+      'src/a.cpp': 'class S {\n public:\n  int n;\n  void f() {}\n};\n',
+      'src/A.cs': 'class S {\n    int N { get; set; }\n    void F() {}\n}\n',
+      'src/a.rb': 'class S\n  def f\n    1\n  end\nend\n',
+      'src/a.php': "<?php\nclass S {\n  public $n = 1;\n  public function f() {}\n}\n",
+      'src/a.kt': 'class S {\n    val n = 1\n    fun f() {}\n}\n',
+      'src/a.lua': 'local function f()\nend\n',
+      'src/a.sh': 'f() {\n  :\n}\n',
+    };
+    for (const [file, content] of Object.entries(sources)) {
+      const extraction = await extractFile(file, content);
+      expect(extraction.symbols.length, file).toBeGreaterThan(0);
+      for (const symbol of extraction.symbols) {
+        expect(symbol.endLine, `${file}#${symbol.name}`).toBeGreaterThanOrEqual(symbol.line);
+      }
+    }
+  });
+
   it('extracts python classes, methods, fields, imports, self-calls, and heritage', async () => {
     const extraction = await extractFile('src/app.py', [
       'import os',

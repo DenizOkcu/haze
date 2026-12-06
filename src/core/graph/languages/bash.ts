@@ -6,7 +6,7 @@
  */
 import path from 'node:path';
 import type {LanguageProfile, TreeNode, Definition, FileImport, CallSite} from '../profile.js';
-import {walkNamed, lineOf, joinRelative} from '../profile.js';
+import {walkNamed, lineOf, endLineOf, joinRelative} from '../profile.js';
 
 const SOURCE_COMMANDS = new Set(['source', '.']);
 
@@ -15,7 +15,7 @@ function collectDefinitions(root: TreeNode): Definition[] {
   walkNamed(root, node => {
     if (node.type !== 'function_definition') return;
     const name = node.childForFieldName('name')?.text;
-    if (name) definitions.push({name, kind: 'function', line: lineOf(node)});
+    if (name) definitions.push({name, kind: 'function', line: lineOf(node), endLine: endLineOf(node)});
   });
   return definitions;
 }

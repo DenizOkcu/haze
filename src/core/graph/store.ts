@@ -12,6 +12,7 @@ import path from 'node:path';
 import {parseCodeGraph, type CodeGraph} from './model.js';
 import {EXTRACTOR_VERSION, type FileExtraction} from './extract.js';
 import {HAZE_DIR} from '../paths.js';
+import {workspaceRoot} from '../../utils/path.js';
 
 export interface FileSignature {
   size: number;
@@ -23,6 +24,8 @@ export interface GraphManifest {
   extractorVersion: number;
   workspaceRoot: string;
   files: Record<string, FileSignature>;
+  /** Hash of the resolved nodes+edges; an identical fingerprint lets the next build skip every write. */
+  fingerprint?: string;
 }
 
 export interface GraphStore {
@@ -209,7 +212,7 @@ export async function graphStatus(store: GraphStore): Promise<{exists: boolean; 
   if (!graph) return {exists: false, stale: false, nodeCount: 0, edgeCount: 0, fileCount: 0};
   const files = graph.nodes.filter(node => node.kind === 'file');
   const signatures: Record<string, FileSignature> = {};
-  const root = process.cwd();
+  const root = workspaceRoot();
   for (const node of files) {
     try {
       const absolute = path.join(root, node.file);

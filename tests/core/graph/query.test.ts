@@ -1,6 +1,6 @@
 import {describe, expect, it} from 'vitest';
-import {buildGraphIndex, GRAPH_SCHEMA_VERSION, type CodeGraph, type GraphEdge, type GraphNode} from '../../../src/core/graph/model.js';
-import {findNodeCandidates, hubThreshold, pickSeeds, queryGraph, renderSubgraph, shortestPath, tokenizeQuery, traverse} from '../../../src/core/graph/query.js';
+import {buildGraphIndex, nodeDegree, GRAPH_SCHEMA_VERSION, type CodeGraph, type GraphEdge, type GraphNode} from '../../../src/core/graph/model.js';
+import {findNodeCandidates, hubThreshold, pickSeeds, renderPath, resolveNode, queryGraph, renderSubgraph, shortestPath, tokenizeQuery, traverse} from '../../../src/core/graph/query.js';
 
 function graphFrom(nodes: GraphNode[], edges: GraphEdge[]): CodeGraph {
   return {schemaVersion: GRAPH_SCHEMA_VERSION, extractorVersion: 1, builtAt: new Date().toISOString(), fileCount: nodes.filter(node => node.kind === 'file').length, nodes, edges};
@@ -51,6 +51,85 @@ describe('graph query engine', () => {
     // with a source node present, scoring prefers it in queryGraph answers.
     const result = queryGraph(index, 'run thing');
     expect(result.answer).toContain('src/a.ts#runThing'.split('#')[1]!);
+  });
+
+  it('never seeds a field when a function/class/method/type match exists', () => {
+    const field: GraphNode = {id: 'src/a.ts#compacted', label: 'compacted', kind: 'field', file: 'src/a.ts', line: 3};
+    const fn: GraphNode = {...sym('src/b.ts#compactContext', 'compactContext', 'src/b.ts')};
+    const index = buildGraphIndex(graphFrom([field, fn], []));
+    // `compact` is a substring of both labels (`compaction` would match neither).
+    const result = queryGraph(index, 'how is compact works');
+    expect(result.seedCount).toBeGreaterThan(0);
+    expect(result.answer).not.toMatch(/NODE compacted \[seed field/);
+    expect(result.answer).toContain('compactContext');
+    // With no primary-kind match the field still seeds.
+    const onlyField = buildGraphIndex(graphFrom([field], []));
+    expect(queryGraph(onlyField, 'compacted').seedCount).toBe(1);
+  });
+
+  it('resolves lookups by tier: exact file, exact label (source first), path, then label substring', () => {
+    const tool: GraphNode = {...sym('src/llm/tools/fileTools.ts#writeFile', 'writeFile', 'src/llm/tools/fileTools.ts', 20)};
+    const helper: GraphNode = {...sym('tests/hazeTools/writeFile.test.ts#writeFile', 'writeFile', 'tests/hazeTools/writeFile.test.ts', 24)};
+    const buildGraphFile: GraphNode = {id: 'src/core/graph/buildGraph.ts', label: 'buildGraph.ts', kind: 'file', file: 'src/core/graph/buildGraph.ts', line: 1};
+    const buildGraphIndexFn: GraphNode = {...sym('src/core/graph/model.ts#buildGraphIndex', 'buildGraphIndex', 'src/core/graph/model.ts', 67)};
+    const paragraph: GraphNode = {...sym('src/ui/x.ts#paragraph', 'paragraph', 'src/ui/x.ts', 9)};
+    const fileToolsFile: GraphNode = {id: 'src/llm/tools/fileTools.ts', label: 'fileTools.ts', kind: 'file', file: 'src/llm/tools/fileTools.ts', line: 1};
+    // Degree alone must not let the test helper win the exact-label tier.
+    const callers = Array.from({length: 30}, (_, i) => sym(`tests/hazeTools/helper${i}.ts#t${i}`, `t${i}`, `tests/hazeTools/helper${i}.ts`));
+    const index = buildGraphIndex(graphFrom(
+      [tool, helper, buildGraphFile, buildGraphIndexFn, paragraph, fileToolsFile, ...callers],
+      callers.map(node => ({source: node.id, target: helper.id, relation: 'calls' as const, confidence: 'EXTRACTED' as const})),
+    ));
+    expect(resolveNode(index, 'writeFile')?.node).toBe(tool);
+    expect(resolveNode(index, 'writeFile')?.alternatives).toEqual([helper]);
+    expect(findNodeCandidates(index, 'writeFile', 2)).toEqual([tool, helper]);
+    expect(resolveNode(index, 'buildGraph.ts')?.node).toBe(buildGraphFile);
+    expect(resolveNode(index, 'src/core/graph/buildGraph.ts')?.node).toBe(buildGraphFile);
+    expect(resolveNode(index, 'fileTools.ts')?.node).toBe(fileToolsFile);
+    expect(resolveNode(index, 'buildGraph')?.node).toBe(buildGraphIndexFn);
+    // `graph` matches `buildGraphIndex` at a camelCase boundary, not `paragraph`.
+    expect(resolveNode(index, 'graph')?.node).toBe(buildGraphIndexFn);
+    expect(resolveNode(index, 'nothing-matches-this')).toBeUndefined();
+  });
+
+  it('reports ambiguity and narrows it with a file', () => {
+    const runs = ['src/a.ts', 'src/b.ts', 'tests/c.test.ts'].map(file => ({...sym(`${file}#run`, 'run', file)}));
+    const index = buildGraphIndex(graphFrom(runs, []));
+    const resolution = resolveNode(index, 'run');
+    expect(resolution?.ambiguous).toBe(true);
+    expect(resolution?.node).toBe(runs[0]);
+    expect(resolution?.alternatives).toHaveLength(2);
+    const narrowed = resolveNode(index, 'run', 'tests/c.test.ts');
+    expect(narrowed).toEqual({node: runs[2], alternatives: [], ambiguous: false});
+    expect(resolveNode(index, 'run', 'b.ts')?.node).toBe(runs[1]);
+  });
+
+  it('counts relationship degree only: a file that only defines symbols has degree 0', () => {
+    const file: GraphNode = {id: 'src/a.ts', label: 'a.ts', kind: 'file', file: 'src/a.ts', line: 1};
+    const symbols = ['one', 'two', 'three'].map((name, i) => ({...sym(`src/a.ts#${name}`, name, 'src/a.ts', i + 2)}));
+    const index = buildGraphIndex(graphFrom([file, ...symbols], symbols.map(node => ({source: file.id, target: node.id, relation: 'defines' as const, confidence: 'EXTRACTED' as const}))));
+    expect(nodeDegree(index, file.id)).toBe(0);
+  });
+
+  it('tokenizes pasted identifiers on camelCase and snake_case boundaries', () => {
+    expect(tokenizeQuery('contextCompaction')).toEqual(['contextcompaction', 'context', 'compaction']);
+    expect(tokenizeQuery('parseHTTPResponse_class')).toEqual(['parsehttpresponse_class', 'parse', 'http', 'response', 'class']);
+    expect(tokenizeQuery('How does the theme registry work?')).toEqual(['theme', 'registry']);
+  });
+
+  it('qualifies a label that several rendered nodes share with its file', () => {
+    const runA = {...sym('src/a.ts#run', 'run', 'src/a.ts', 1)};
+    const runB = {...sym('tests/b.test.ts#run', 'run', 'tests/b.test.ts', 5)};
+    const helper = {...sym('src/c.ts#helper', 'helper', 'src/c.ts', 1)};
+    const edges: GraphEdge[] = [{source: runA.id, target: runB.id, relation: 'calls', confidence: 'INFERRED', file: 'src/a.ts', line: 9}, {source: runA.id, target: helper.id, relation: 'calls', confidence: 'EXTRACTED'}];
+    const index = buildGraphIndex(graphFrom([runA, runB, helper], edges));
+    const {answer} = renderSubgraph(index, {visited: new Set([runA.id, runB.id, helper.id]), edges: []}, [runA.id]);
+    expect(answer).toContain('NODE run (a.ts) [seed function src=src/a.ts:1]');
+    expect(answer).toContain('NODE run (b.test.ts) [function src=tests/b.test.ts:5]');
+    // A label that is unique in the answer stays bare.
+    expect(answer).toContain('NODE helper [function src=src/c.ts:1]');
+    const path = shortestPath(index, runB.id, helper.id)!;
+    expect(renderPath(index, path)).toContain('run (a.ts) (function src/a.ts) --calls [EXTRACTED]--> helper');
   });
 
   it('does not expand hub nodes as transit during traversal', () => {

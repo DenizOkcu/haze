@@ -6,7 +6,7 @@
  */
 import path from 'node:path';
 import type {LanguageProfile, TreeNode, Definition, FileImport, CallSite, HeritageEntry} from '../profile.js';
-import {walkNamed, lineOf, firstNamed, hasAccessModifier} from '../profile.js';
+import {walkNamed, lineOf, endLineOf, firstNamed, hasAccessModifier} from '../profile.js';
 
 interface CFamilyOptions {
   cpp: boolean;
@@ -21,7 +21,7 @@ function collectDefinitions(root: TreeNode, opts: CFamilyOptions): Definition[] 
       const nameNode = fn?.childForFieldName('declarator');
       if (nameNode && (nameNode.type === 'identifier' || nameNode.type === 'field_identifier')) {
         const isMethod = Boolean(owner) && nameNode.type === 'field_identifier';
-        definitions.push({name: nameNode.text, kind: isMethod ? 'method' : 'function', line: lineOf(node), ...(owner ? {owner} : {})});
+        definitions.push({name: nameNode.text, kind: isMethod ? 'method' : 'function', line: lineOf(node), endLine: endLineOf(node), ...(owner ? {owner} : {})});
       }
     } else if (node.type === 'struct_specifier' || node.type === 'enum_specifier' || node.type === 'union_specifier') {
       // Record only the outermost occurrence: a top-level/namespace-level
@@ -29,19 +29,19 @@ function collectDefinitions(root: TreeNode, opts: CFamilyOptions): Definition[] 
       // typedef, or parameter — those are covered by their own node.
       const name = node.childForFieldName('name')?.text;
       if (name && (node.parent?.type === 'translation_unit' || node.parent?.type === 'declaration_list')) {
-        definitions.push({name, kind: 'type', line: lineOf(node)});
+        definitions.push({name, kind: 'type', line: lineOf(node), endLine: endLineOf(node)});
       }
     } else if (node.type === 'type_definition') {
       const declarator = node.childForFieldName('declarator');
-      if (declarator?.type === 'type_identifier') definitions.push({name: declarator.text, kind: 'type', line: lineOf(node)});
+      if (declarator?.type === 'type_identifier') definitions.push({name: declarator.text, kind: 'type', line: lineOf(node), endLine: endLineOf(node)});
     } else if (opts.cpp && node.type === 'class_specifier') {
       const name = node.childForFieldName('name')?.text;
-      if (name) definitions.push({name, kind: 'class', line: lineOf(node)});
+      if (name) definitions.push({name, kind: 'class', line: lineOf(node), endLine: endLineOf(node)});
     } else if (node.type === 'field_declaration' && owner) {
       // Struct/class members: the declarator is a field_identifier.
       const declarator = node.childForFieldName('declarator') ?? firstNamed(node, 'field_identifier');
       if (declarator && (declarator.type === 'field_identifier' || declarator.type === 'identifier')) {
-        definitions.push({name: declarator.text, kind: 'field', line: lineOf(node), owner});
+        definitions.push({name: declarator.text, kind: 'field', line: lineOf(node), endLine: endLineOf(node), owner});
       }
     }
     let childOwner = owner;

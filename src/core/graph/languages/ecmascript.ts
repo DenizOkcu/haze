@@ -4,8 +4,8 @@
  * ESM workspace specifier resolution for the JS family.
  */
 import path from 'node:path';
-import type {LanguageProfile, TreeNode, Definition, FileImport, CallSite, HeritageEntry} from '../profile.js';
-import {lineOf, firstNamed, stringLiteralText} from '../profile.js';
+import type {LanguageProfile, TreeNode, Definition, FileImport, CallSite, HeritageEntry, ReferenceSite} from '../profile.js';
+import {lineOf, endLineOf, firstNamed, stringLiteralText} from '../profile.js';
 
 const KIND_BY_NODE_TYPE: Record<string, Definition['kind']> = {
   function_declaration: 'function',
@@ -78,37 +78,48 @@ function declaratorValueKind(declarator: TreeNode): 'function' | 'field' | undef
   return undefined;
 }
 
+/** Node types whose body is a function scope: declarators inside them are locals, not API surface. */
+const FUNCTION_SCOPE_TYPES = new Set([
+  'function_declaration', 'generator_function_declaration', 'method_definition',
+  'arrow_function', 'function_expression', 'function_signature', 'method_signature', 'abstract_method_signature',
+]);
+
 function collectDefinitions(root: TreeNode): Definition[] {
   const definitions: Definition[] = [];
-  const walk = (node: TreeNode, owner: string | undefined) => {
+  const walk = (node: TreeNode, owner: string | undefined, functionDepth: number) => {
     const type = node.type;
     const mapped = KIND_BY_NODE_TYPE[type];
     if (mapped) {
       const name = definitionNameText(node.childForFieldName('name'));
       if (name) {
-        definitions.push({name, kind: mapped, line: lineOf(node), ...(owner ? {owner} : {})});
+        definitions.push({name, kind: mapped, line: lineOf(node), endLine: endLineOf(node), ...(owner ? {owner} : {})});
       }
     } else if (type === 'public_field_definition' || type === 'field_definition') {
       const name = propertyName(node.childForFieldName('name') ?? node.namedChildren[0] ?? node);
-      if (name) definitions.push({name, kind: 'field', line: lineOf(node), owner: owner ?? enclosingClassName(node) ?? undefined});
+      if (name) definitions.push({name, kind: 'field', line: lineOf(node), endLine: endLineOf(node), owner: owner ?? enclosingClassName(node) ?? undefined});
     } else if (type === 'property_signature') {
       // Interface members are real API surface; anonymous type-literal
       // properties inside expressions are noise and stay out.
       if (node.parent?.type === 'object_type' && node.parent.parent?.type === 'interface_declaration') {
         const name = propertyName(node.childForFieldName('name') ?? node.namedChildren[0] ?? node);
-        if (name) definitions.push({name, kind: 'field', line: lineOf(node), owner: owner ?? enclosingClassName(node) ?? undefined});
+        if (name) definitions.push({name, kind: 'field', line: lineOf(node), endLine: endLineOf(node), owner: owner ?? enclosingClassName(node) ?? undefined});
       }
     } else if (type === 'variable_declarator') {
       const name = identifierText(node.childForFieldName('name'));
       const valueKind = name ? declaratorValueKind(node) : undefined;
-      if (name && valueKind) definitions.push({name, kind: valueKind, line: lineOf(node)});
+      // Object/array/new/call values are real API surface only at module top
+      // level; inside a function body they are locals and stay out of the graph.
+      if (name && valueKind && (valueKind === 'function' || functionDepth === 0)) {
+        definitions.push({name, kind: valueKind, line: lineOf(node), endLine: endLineOf(node)});
+      }
     }
     const childOwner = type === 'class_declaration' || type === 'abstract_class_declaration'
       ? identifierText(node.childForFieldName('name')) ?? owner
       : owner;
-    for (const child of node.namedChildren) walk(child, childOwner);
+    const childDepth = functionDepth + (FUNCTION_SCOPE_TYPES.has(type) ? 1 : 0);
+    for (const child of node.namedChildren) walk(child, childOwner, childDepth);
   };
-  walk(root, undefined);
+  walk(root, undefined, 0);
   return definitions;
 }
 
@@ -170,11 +181,11 @@ function collectCalls(root: TreeNode): CallSite[] {
   const visit = (node: TreeNode) => {
     if (node.type === 'call_expression') {
       const func = node.childForFieldName('function');
-      const record = (name: string, thisCall = false) => {
-        const key = `${name}:${lineOf(node)}:${thisCall}`;
+      const record = (name: string, thisCall = false, namespace?: string) => {
+        const key = `${namespace ?? ''}:${name}:${lineOf(node)}:${thisCall}`;
         if (!seen.has(key)) {
           seen.add(key);
-          calls.push({name, line: lineOf(node), ...(thisCall ? {thisCall: true} : {})});
+          calls.push({name, line: lineOf(node), ...(thisCall ? {thisCall: true} : {}), ...(namespace ? {namespace} : {})});
         }
       };
       if (func?.type === 'identifier') {
@@ -184,6 +195,10 @@ function collectCalls(root: TreeNode): CallSite[] {
         const property = func.childForFieldName('property');
         if (object?.type === 'this' && property?.type === 'property_identifier') {
           record(property.text, true);
+        } else if (object?.type === 'identifier' && property?.type === 'property_identifier') {
+          // `ns.fn()`: possibly a namespace import; the resolver binds it only
+          // when `ns` really is one.
+          record(property.text, false, object.text);
         }
         // Other member calls (obj.method()) stay unresolved on purpose:
         // binding receivers to types from AST alone is guesswork, and a wrong
@@ -194,6 +209,23 @@ function collectCalls(root: TreeNode): CallSite[] {
   };
   visit(root);
   return calls;
+}
+
+/**
+ * TSX component usage (`<Foo />`, `<Foo>`): a reference to a name that may
+ * be an imported binding; the resolver binds it only when it is.
+ */
+function collectReferences(root: TreeNode): ReferenceSite[] {
+  const references: ReferenceSite[] = [];
+  const visit = (node: TreeNode) => {
+    if (node.type === 'jsx_opening_element' || node.type === 'jsx_self_closing_element') {
+      const name = node.childForFieldName('name');
+      if (name?.type === 'identifier') references.push({name: name.text, line: lineOf(node)});
+    }
+    for (const child of node.namedChildren) visit(child);
+  };
+  visit(root);
+  return references;
 }
 
 function collectHeritage(root: TreeNode): HeritageEntry[] {
@@ -280,5 +312,6 @@ export const ecmascriptProfile: LanguageProfile = {
   calls: collectCalls,
   heritage: collectHeritage,
   exports: collectExports,
+  references: collectReferences,
   resolveSpecifier,
 };

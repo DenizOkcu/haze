@@ -4,14 +4,14 @@
  * package paths, so no workspace specifier resolution is attempted.
  */
 import type {LanguageProfile, TreeNode, Definition, FileImport, CallSite} from '../profile.js';
-import {walkNamed, lineOf, firstNamed, stringLiteralText} from '../profile.js';
+import {walkNamed, lineOf, endLineOf, firstNamed, stringLiteralText} from '../profile.js';
 
 function collectDefinitions(root: TreeNode): Definition[] {
   const definitions: Definition[] = [];
   const walk = (node: TreeNode, owner: string | undefined) => {
     if (node.type === 'function_declaration') {
       const name = node.childForFieldName('name')?.text;
-      if (name) definitions.push({name, kind: 'function', line: lineOf(node)});
+      if (name) definitions.push({name, kind: 'function', line: lineOf(node), endLine: endLineOf(node)});
     } else if (node.type === 'method_declaration') {
       const name = node.childForFieldName('name')?.text;
       const receiver = node.childForFieldName('receiver');
@@ -20,14 +20,14 @@ function collectDefinitions(root: TreeNode): Definition[] {
       const receiverType = typeNode?.type === 'pointer_type'
         ? firstNamed(typeNode, 'type_identifier')?.text ?? typeNode.text.replace(/^[*&]/, '')
         : typeNode?.text;
-      if (name) definitions.push({name, kind: 'method', line: lineOf(node), ...(receiverType ? {owner: receiverType} : owner ? {owner} : {})});
+      if (name) definitions.push({name, kind: 'method', line: lineOf(node), endLine: endLineOf(node), ...(receiverType ? {owner: receiverType} : owner ? {owner} : {})});
     } else if (node.type === 'type_spec') {
       const name = node.childForFieldName('name')?.text;
-      if (name) definitions.push({name, kind: 'type', line: lineOf(node)});
+      if (name) definitions.push({name, kind: 'type', line: lineOf(node), endLine: endLineOf(node)});
     } else if (node.type === 'field_declaration' && owner) {
       for (const nameNode of node.namedChildren) {
         if (nameNode.type !== 'field_identifier') continue;
-        definitions.push({name: nameNode.text, kind: 'field', line: lineOf(node), owner});
+        definitions.push({name: nameNode.text, kind: 'field', line: lineOf(node), endLine: endLineOf(node), owner});
       }
     }
     let childOwner = owner;

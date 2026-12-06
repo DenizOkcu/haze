@@ -5,21 +5,21 @@
  * enclosing class. Imports are package paths — no workspace resolution.
  */
 import type {LanguageProfile, TreeNode, Definition, FileImport, CallSite, HeritageEntry} from '../profile.js';
-import {walkNamed, lineOf, firstNamed, lastPathSegment} from '../profile.js';
+import {walkNamed, lineOf, endLineOf, firstNamed, lastPathSegment} from '../profile.js';
 
 function collectDefinitions(root: TreeNode): Definition[] {
   const definitions: Definition[] = [];
   const walk = (node: TreeNode, owner: string | undefined) => {
     if (node.type === 'class_declaration' || node.type === 'object_declaration') {
       const name = firstNamed(node, 'type_identifier')?.text;
-      if (name) definitions.push({name, kind: 'class', line: lineOf(node)});
+      if (name) definitions.push({name, kind: 'class', line: lineOf(node), endLine: endLineOf(node)});
     } else if (node.type === 'function_declaration') {
       const name = firstNamed(node, 'simple_identifier')?.text;
-      if (name) definitions.push({name, kind: owner ? 'method' : 'function', line: lineOf(node), ...(owner ? {owner} : {})});
+      if (name) definitions.push({name, kind: owner ? 'method' : 'function', line: lineOf(node), endLine: endLineOf(node), ...(owner ? {owner} : {})});
     } else if (node.type === 'property_declaration') {
       const decl = firstNamed(node, 'variable_declaration');
       const name = firstNamed(decl ?? node, 'simple_identifier')?.text;
-      if (name) definitions.push({name, kind: 'field', line: lineOf(node), ...(owner ? {owner} : {})});
+      if (name) definitions.push({name, kind: 'field', line: lineOf(node), endLine: endLineOf(node), ...(owner ? {owner} : {})});
     }
     const childOwner = node.type === 'class_declaration' || node.type === 'object_declaration'
       ? firstNamed(node, 'type_identifier')?.text ?? owner

@@ -19,15 +19,16 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {createHash} from 'node:crypto';
+import {createRequire} from 'node:module';
 import {Language, Parser} from 'web-tree-sitter';
 import type {Tree} from 'web-tree-sitter';
 import {symbolNodeId} from './model.js';
 import {LANGUAGE_BY_EXTENSION, LANGUAGES} from './languages/index.js';
 import type {FileExtraction, TreeNode} from './profile.js';
 
-export type {CallSite, Definition, ExtractedSymbol, FileExtraction, FileImport, HeritageEntry, ImportedBinding, LanguageProfile, TreeNode} from './profile.js';
+export type {CallSite, Definition, ExtractedSymbol, FileExtraction, FileImport, HeritageEntry, ImportedBinding, LanguageProfile, ReferenceSite, TreeNode} from './profile.js';
 
-export const EXTRACTOR_VERSION = 6;
+export const EXTRACTOR_VERSION = 9;
 
 
 type TreeSitterTree = Tree;
@@ -53,7 +54,7 @@ function resolveGrammarsDir(): string {
   const vendored = path.resolve(here, '../../../assets/graph-grammars');
   grammarsDir = fs.existsSync(path.join(vendored, 'tree-sitter-typescript.wasm'))
     ? vendored
-    : path.dirname(require.resolve('web-tree-sitter/tree-sitter.wasm'));
+    : path.dirname(createRequire(import.meta.url).resolve('web-tree-sitter/tree-sitter.wasm'));
   return grammarsDir;
 }
 
@@ -84,12 +85,16 @@ async function parserFor(extension: string): Promise<TreeSitterParser> {
       if (!language) {
         language = languageStatic().load(wasmPath);
         loadedLanguages.set(grammar, language);
+        // A failed load must not be cached forever: the next call retries.
+        language.catch(() => loadedLanguages.delete(grammar));
       }
       const parserInstance = new Parser();
       parserInstance.setLanguage(await language);
       return parserInstance;
     })();
     parsers.set(extension, parser);
+    // Likewise: a rejected parser promise is dropped so a transient failure is retried.
+    parser.catch(() => parsers.delete(extension));
   }
   return parser;
 }
@@ -129,6 +134,7 @@ export async function extractFile(file: string, content: string): Promise<FileEx
       name: def.name,
       kind: def.kind,
       line: def.line,
+      endLine: def.endLine,
       ...(def.owner ? {owner: def.owner} : {}),
     }));
     return {
@@ -138,6 +144,7 @@ export async function extractFile(file: string, content: string): Promise<FileEx
       imports: profile.imports(root),
       calls: profile.calls(root),
       heritage: profile.heritage(root),
+      references: profile.references?.(root) ?? [],
       exports: profile.exports(root, new Set(definitions.map(def => def.name))),
     };
   } finally {

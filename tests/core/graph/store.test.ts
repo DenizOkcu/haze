@@ -56,6 +56,24 @@ describe('graph store', () => {
     expect(manifest?.files['src/a.ts']).toEqual({size: 5, mtimeMs: 1});
   });
 
+  it('parses a graph document written before symbols carried endLine', () => {
+    const graph = parseCodeGraph({
+      schemaVersion: 1,
+      nodes: [{id: 'src/a.ts', label: 'a.ts', kind: 'file', file: 'src/a.ts', line: 1}, {id: 'src/a.ts#f', label: 'f', kind: 'function', file: 'src/a.ts', line: 3}],
+      edges: [],
+    });
+    expect(graph.schemaVersion).toBe(GRAPH_SCHEMA_VERSION);
+    expect(graph.nodes[1]?.endLine).toBeUndefined();
+  });
+
+  it('reads a manifest written before fingerprints existed', async () => {
+    await fs.mkdir(store.dir, {recursive: true});
+    await fs.writeFile(store.manifestPath, JSON.stringify({extractorVersion: 1, workspaceRoot: '/w', files: {'src/a.ts': {size: 1, mtimeMs: 1}}}));
+    const manifest = await readManifest(store);
+    expect(manifest?.fingerprint).toBeUndefined();
+    expect(manifest?.files['src/a.ts']).toEqual({size: 1, mtimeMs: 1});
+  });
+
   it('refuses a near-empty overwrite of a healthy graph unless forced', async () => {
     await writeGraph(store, sampleGraph(600), {extractorVersion: EXTRACTOR_VERSION, workspaceRoot: '/w', files: {}});
     await expect(writeGraph(store, sampleGraph(10), {extractorVersion: EXTRACTOR_VERSION, workspaceRoot: '/w', files: {}})).rejects.toThrow(/Refusing to shrink/);

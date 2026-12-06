@@ -16,7 +16,7 @@
  *
  * Haze's 4-chars-per-token heuristic sets the char budget from a token budget.
  */
-import {nodeDegree, type GraphEdge, type GraphIndex, type GraphNode} from './model.js';
+import {nodeDegree, PRIMARY_SYMBOL_KINDS, type GraphEdge, type GraphIndex, type GraphNode} from './model.js';
 import {isTestPath} from './analyze.js';
 
 const QUERY_STOPWORDS = new Set([
@@ -41,8 +41,25 @@ const PATH_TIER = 0.5;
  */
 const SEED_MIN_IDF = 3;
 
+/** Split an identifier on camelCase, PascalCase and snake_case boundaries (`contextCompaction` → `context`, `compaction`). */
+function identifierParts(token: string): string[] {
+  return token
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2')
+    .split(/_+/)
+    .join(' ')
+    .split(' ');
+}
+
 export function tokenizeQuery(question: string): string[] {
-  const tokens = question.toLowerCase().split(/[^a-z0-9_$]+/).filter(token => token.length > 1);
+  // A pasted identifier still matches as a whole; its parts also match the
+  // words it was built from.
+  const tokens = question.split(/[^A-Za-z0-9_$]+/).flatMap(token => {
+    // Split on the raw token: lowercasing first would erase camelCase boundaries.
+    const parts = identifierParts(token).map(part => part.toLowerCase());
+    const lowered = token.toLowerCase();
+    return parts.length > 1 ? [lowered, ...parts] : [lowered];
+  }).filter(token => token.length > 1);
   const content = tokens.filter(token => !QUERY_STOPWORDS.has(token));
   return [...new Set(content.length > 0 ? content : tokens)];
 }
@@ -103,6 +120,10 @@ function scoreNodes(index: GraphIndex, tokens: string[], idf: Map<string, number
       } else if (substringHit) {
         score += SUBSTRING_TIER * weight;
         matched += 1;
+        // A hit at the start of a label or right after a case/underscore
+        // boundary (`buildGraph` in `buildGraphIndex`, not in `paragraph`) is
+        // the stronger match.
+        if (label.startsWith(token) || matchesAtBoundary(label, token)) score += SUBSTRING_TIER * weight * 0.5;
       }
       if (pathHit) score += PATH_TIER * weight;
       tiered += tier;
@@ -130,6 +151,13 @@ function scoreNodes(index: GraphIndex, tokens: string[], idf: Map<string, number
     if (score > 0 && !specificHit) score *= 0.1;
     if (score > 0) ranked.push({id: node.id, score, matched, specific: specificHit});
   }
+  // Module-level values (`field`) are weak answers when a function/class/
+  // method/type also matches a specific term; keep them findable, far below.
+  const kindOf = (id: string) => index.nodes.get(id)?.kind ?? 'field';
+  const hasPrimarySpecific = ranked.some(entry => entry.specific && PRIMARY_SYMBOL_KINDS.has(kindOf(entry.id)));
+  for (const entry of ranked) {
+    if (hasPrimarySpecific && kindOf(entry.id) === 'field') entry.score *= 0.3;
+  }
   ranked.sort((a, b) => b.score - a.score || a.id.localeCompare(b.id));
   return {ranked, bestByTerm: new Map([...bestByTerm].map(([token, value]) => [token, value.id]))};
 }
@@ -137,7 +165,7 @@ function scoreNodes(index: GraphIndex, tokens: string[], idf: Map<string, number
 /** Pick BFS seeds: top-scoring with a score-gap cutoff, then guarantee one seed per query term. */
 export function pickSeeds(index: GraphIndex, ranked: ScoredNode[], bestByTerm: Map<string, string>, maxSeeds = 4, gapRatio = 0.15): string[] {
   if (ranked.length === 0) return [];
-  const seeds: string[] = [];
+  let seeds: string[] = [];
   const seen = new Set<string>();
   // Nodes matching only common words are never seeds when any node matches a
   // specific term; they remain reachable through traversal.
@@ -164,6 +192,10 @@ export function pickSeeds(index: GraphIndex, ranked: ScoredNode[], bestByTerm: M
     seeds.push(id);
     if (seeds.length >= maxSeeds + 4) break;
   }
+  // Fields (module-level values) never seed a question that has a
+  // function/class/method/type match; they stay reachable through traversal.
+  const kindOf = (id: string) => index.nodes.get(id)?.kind ?? 'field';
+  if (seeds.some(id => PRIMARY_SYMBOL_KINDS.has(kindOf(id)))) seeds = seeds.filter(id => kindOf(id) !== 'field');
   return seeds;
 }
 
@@ -256,6 +288,8 @@ export interface QueryResult {
   answer: string;
   truncated: boolean;
   seedCount: number;
+  /** Ids of the chosen seed nodes, in seed order. */
+  seedIds: string[];
   nodeCount: number;
   edgeCount: number;
 }
@@ -264,7 +298,27 @@ const DEFAULT_TOKEN_BUDGET = 1500;
 const MAX_TOKEN_BUDGET = 4000;
 const CHARS_PER_TOKEN = 4;
 
-function edgeLine(index: GraphIndex, source: string, target: string): string | undefined {
+/**
+ * Label renderer for one answer: bare labels, except that a label shared by
+ * several rendered nodes is qualified with its file's basename (`run
+ * (userCommands.test.ts)`) so the reader can tell the definitions apart.
+ */
+type NameOf = (node: GraphNode) => string;
+function nameQualifier(index: GraphIndex, ids: Iterable<string>): NameOf {
+  const counts = new Map<string, number>();
+  const nodes = new Map<string, GraphNode>();
+  for (const id of ids) {
+    const node = index.nodes.get(id);
+    if (!node) continue;
+    nodes.set(id, node);
+    counts.set(node.label, (counts.get(node.label) ?? 0) + 1);
+  }
+  return (node: GraphNode) => (counts.get(node.label) ?? 0) > 1
+    ? `${node.label} (${node.file.slice(node.file.lastIndexOf('/') + 1)})`
+    : node.label;
+}
+
+function edgeLine(index: GraphIndex, source: string, target: string, nameOf: NameOf): string | undefined {
   const sourceNode = index.nodes.get(source);
   const targetNode = index.nodes.get(target);
   if (!sourceNode || !targetNode) return undefined;
@@ -272,13 +326,13 @@ function edgeLine(index: GraphIndex, source: string, target: string): string | u
     ?? index.in.get(source)?.find(edge => edge.source === target);
   if (!first) return undefined;
   const at = first.line ? ` at ${first.file}:${first.line}` : '';
-  return `EDGE ${sourceNode.label} --${first.relation} [${first.confidence}]--> ${targetNode.label}${at}`;
+  return `EDGE ${nameOf(sourceNode)} --${first.relation} [${first.confidence}]--> ${nameOf(targetNode)}${at}`;
 }
 
-function nodeLine(index: GraphIndex, id: string, seed: boolean): string {
+function nodeLine(index: GraphIndex, id: string, seed: boolean, nameOf: NameOf): string {
   const node = index.nodes.get(id)!;
   const community = node.community != null ? ` community=${node.community}` : '';
-  return `NODE ${node.label} [${seed ? 'seed ' : ''}${node.kind} src=${node.file}:${node.line}${community}]`;
+  return `NODE ${nameOf(node)} [${seed ? 'seed ' : ''}${node.kind} src=${node.file}:${node.line}${community}]`;
 }
 
 /** Render the traversed subgraph under a token budget; the seed block is never cut. */
@@ -314,12 +368,13 @@ export function renderSubgraph(index: GraphIndex, traversal: TraversalResult, se
     .filter(id => !seedSet.has(id))
     .sort((a, b) => (dist.get(a) ?? 99) - (dist.get(b) ?? 99) || nodeDegree(index, b) - nodeDegree(index, a) || a.localeCompare(b))];
 
+  const nameOf = nameQualifier(index, orderedNodes);
   const lines: string[] = [];
   for (const id of orderedNodes) {
-    if (index.nodes.has(id)) lines.push(nodeLine(index, id, seedSet.has(id)));
+    if (index.nodes.has(id)) lines.push(nodeLine(index, id, seedSet.has(id), nameOf));
   }
   for (const edge of traversal.edges) {
-    const line = edgeLine(index, edge.source, edge.target);
+    const line = edgeLine(index, edge.source, edge.target, nameOf);
     if (line) lines.push(line);
   }
 
@@ -339,42 +394,81 @@ export function renderSubgraph(index: GraphIndex, traversal: TraversalResult, se
 export function queryGraph(index: GraphIndex, question: string, options: {mode?: 'bfs' | 'dfs'; depth?: number; budgetTokens?: number} = {}): QueryResult {
   const tokens = tokenizeQuery(question);
   if (tokens.length === 0) {
-    return {answer: 'No searchable terms in the question.', truncated: false, seedCount: 0, nodeCount: 0, edgeCount: 0};
+    return {answer: 'No searchable terms in the question.', truncated: false, seedCount: 0, seedIds: [], nodeCount: 0, edgeCount: 0};
   }
   const idf = computeIdf(index, tokens);
   const {ranked, bestByTerm} = scoreNodes(index, tokens, idf);
   if (ranked.length === 0) {
-    return {answer: `No graph nodes matched: ${tokens.join(', ')}.`, truncated: false, seedCount: 0, nodeCount: 0, edgeCount: 0};
+    return {answer: `No graph nodes matched: ${tokens.join(', ')}.`, truncated: false, seedCount: 0, seedIds: [], nodeCount: 0, edgeCount: 0};
   }
   const seeds = pickSeeds(index, ranked, bestByTerm);
   const traversal = traverse(index, seeds, options.depth ?? 2, options.mode ?? 'bfs');
   const {answer, truncated} = renderSubgraph(index, traversal, seeds, options.budgetTokens);
-  return {answer, truncated, seedCount: seeds.length, nodeCount: traversal.visited.size, edgeCount: traversal.edges.length};
+  return {answer, truncated, seedCount: seeds.length, seedIds: seeds, nodeCount: traversal.visited.size, edgeCount: traversal.edges.length};
 }
 
-/** Symbol lookup for explain/path/affected: exact label, then label substring, then path substring. */
-export function findNodeCandidates(index: GraphIndex, query: string, limit = 5): GraphNode[] {
+/** True when `lowered` occurs in `label` at its start or at a camelCase/underscore boundary. */
+function matchesAtBoundary(label: string, lowered: string): boolean {
+  const at = label.indexOf(lowered);
+  if (at === 0) return true;
+  if (at < 0) return false;
+  return label[at - 1] === '_' || (label[at - 1] === label[at - 1].toLowerCase() && label[at] !== label[at].toLowerCase());
+}
+
+/**
+ * Symbol lookup for explain/path/affected, in tiers: a lower tier is used
+ * only when every higher one is empty. Exact file, then exact label, then
+ * (for path-shaped queries) file paths, then label substrings, then file
+ * paths again. Path tiers never return a symbol, so `fileTools.ts` names the
+ * file and not a symbol inside it. `file` narrows every tier to one file
+ * (exact path or basename).
+ */
+function candidateTiers(index: GraphIndex, query: string, file?: string): GraphNode[][] {
   const lowered = query.toLowerCase();
-  const exact = index.labels.get(lowered) ?? [];
-  const scored: Array<{node: GraphNode; score: number}> = [];
-  for (const id of exact) {
-    const node = index.nodes.get(id);
-    if (node) scored.push({node, score: 1000 + nodeDegree(index, id)});
-  }
-  if (scored.length === 0) {
-    for (const node of index.nodes.values()) {
-      if (node.kind === 'file') continue;
-      const label = node.label.toLowerCase();
-      if (label === lowered) scored.push({node, score: 1000 + nodeDegree(index, node.id)});
-      else if (label.includes(lowered)) scored.push({node, score: 100 + nodeDegree(index, node.id)});
-    }
-  }
-  if (scored.length === 0) {
-    for (const node of index.nodes.values()) {
-      if (node.file.toLowerCase().includes(lowered)) scored.push({node, score: 50 + nodeDegree(index, node.id)});
-    }
-  }
-  return scored.sort((a, b) => b.score - a.score || a.node.id.localeCompare(b.node.id)).slice(0, limit).map(entry => entry.node);
+  const wantedFile = file?.trim().toLowerCase() || undefined;
+  const basename = (path: string) => path.slice(path.lastIndexOf('/') + 1).toLowerCase();
+  const inWantedFile = (node: GraphNode) => !wantedFile || node.file.toLowerCase() === wantedFile || basename(node.file) === wantedFile;
+  const nodes = [...index.nodes.values()].filter(inWantedFile);
+  const files = nodes.filter(node => node.kind === 'file');
+  const symbols = nodes.filter(node => node.kind !== 'file');
+  // Source before tests, then the more load-bearing definition, then a stable id order.
+  const byRank = (a: GraphNode, b: GraphNode) => Number(isTestPath(a.file)) - Number(isTestPath(b.file))
+    || nodeDegree(index, b.id) - nodeDegree(index, a.id)
+    || a.id.localeCompare(b.id);
+  // Fields never outrank a function/method/class/type in the same tier.
+  const preferPrimary = (tier: GraphNode[]) => {
+    const primary = tier.filter(node => PRIMARY_SYMBOL_KINDS.has(node.kind));
+    return primary.length > 0 ? primary : tier;
+  };
+  const exactFile = files.filter(node => node.file.toLowerCase() === lowered || basename(node.file) === lowered);
+  const exactLabel = preferPrimary(symbols.filter(node => node.label.toLowerCase() === lowered)).sort(byRank);
+  const pathShaped = lowered.includes('/') || lowered.includes('.');
+  const pathSubstring = files.filter(node => node.file.toLowerCase().includes(lowered));
+  const labelSubstring = preferPrimary(symbols.filter(node => node.label.toLowerCase().includes(lowered)))
+    .sort((a, b) => Number(matchesAtBoundary(b.label.toLowerCase(), lowered)) - Number(matchesAtBoundary(a.label.toLowerCase(), lowered)) || byRank(a, b));
+  return pathShaped
+    ? [exactFile, exactLabel, pathSubstring, labelSubstring]
+    : [exactFile, exactLabel, labelSubstring, pathSubstring];
+}
+
+/** Ranked candidates for a symbol/file query: best tier first, in tier order. */
+export function findNodeCandidates(index: GraphIndex, query: string, limit = 5): GraphNode[] {
+  return candidateTiers(index, query).flat().slice(0, limit);
+}
+
+export interface NodeResolution {
+  node: GraphNode;
+  /** Up to 4 other candidates from the same (best non-empty) tier. */
+  alternatives: GraphNode[];
+  ambiguous: boolean;
+}
+
+/** Resolve a symbol/file query to one node and say when the name was ambiguous. Undefined when nothing matches. */
+export function resolveNode(index: GraphIndex, query: string, file?: string): NodeResolution | undefined {
+  const tier = candidateTiers(index, query, file).find(entries => entries.length > 0);
+  if (!tier) return undefined;
+  const alternatives = tier.slice(1, 5);
+  return {node: tier[0]!, alternatives, ambiguous: alternatives.length > 0};
 }
 
 /** Shortest path between two nodes over the undirected projection; BFS with parent tracking. */
@@ -417,13 +511,14 @@ export function shortestPath(index: GraphIndex, from: string, to: string, maxDep
 
 /** Render a path result: one line per hop with relation and confidence. */
 export function renderPath(index: GraphIndex, result: {path: string[]; edges: GraphEdge[]}): string {
+  const nameOf = nameQualifier(index, result.path);
   const lines: string[] = [];
   for (const [position, edge] of result.edges.entries()) {
     const fromNode = index.nodes.get(result.path[position]);
     const toNode = index.nodes.get(result.path[position + 1]);
     if (!fromNode || !toNode) continue;
     const at = edge.line ? ` at ${edge.file}:${edge.line}` : '';
-    lines.push(`${fromNode.label} (${fromNode.kind} ${fromNode.file}) --${edge.relation} [${edge.confidence}]--> ${toNode.label}${at}`);
+    lines.push(`${nameOf(fromNode)} (${fromNode.kind} ${fromNode.file}) --${edge.relation} [${edge.confidence}]--> ${nameOf(toNode)}${at}`);
   }
   return lines.length > 0 ? lines.join('\n') : `${index.nodes.get(result.path[0])?.label ?? result.path[0]} (same node)`;
 }

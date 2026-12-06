@@ -8,7 +8,7 @@
  *
  * Pure functions over a {@link GraphIndex}; no filesystem access.
  */
-import {nodeDegree, type GraphIndex, type GraphNode, type GraphNodeKind} from './model.js';
+import {nodeDegree, PRIMARY_SYMBOL_KINDS, type GraphIndex, type GraphNode, type GraphNodeKind} from './model.js';
 import {isTestPath} from './analyze.js';
 
 export interface SymbolHit {
@@ -32,8 +32,6 @@ function toHit(index: GraphIndex, node: GraphNode): SymbolHit {
   return {label: node.label, kind: node.kind, file: node.file, line: node.line, degree: nodeDegree(index, node.id)};
 }
 
-/** Non-file symbols that rank ahead of other kinds in outlines and lookups. */
-const PRIMARY_SYMBOL_KINDS: ReadonlySet<GraphNodeKind> = new Set(['class', 'function', 'method', 'type']);
 /**
  * Symbols whose label is exactly `name`, definitions in source files first,
  * then by degree. Empty when the graph has no such symbol.

@@ -16,9 +16,11 @@ import {buildGraphIndex, nodeDegree, type CodeGraph, type GraphIndex} from './mo
 const COMMUNITY_ITERATIONS = 8;
 
 /**
- * Deterministic label propagation. Iteration order is node-id sorted and the
- * min-label rule breaks ties, so the same graph always yields the same
- * partition. Mutates `graph.nodes[].community` in place.
+ * Deterministic label propagation over relationship edges only (`defines`
+ * containment is skipped, so a file with no relationships keeps its own
+ * label). Iteration order is node-id sorted and the min-label rule breaks
+ * ties, so the same graph always yields the same partition. Mutates
+ * `graph.nodes[].community` in place.
  */
 export function detectCommunities(graph: CodeGraph): void {
   const index = buildGraphIndex(graph);
@@ -32,8 +34,10 @@ export function detectCommunities(graph: CodeGraph): void {
       const counts = new Map<string, number>();
       const bump = (label: string) => counts.set(label, (counts.get(label) ?? 0) + 1);
       bump(labels.get(id)!);
-      for (const edge of index.out.get(id) ?? []) bump(labels.get(edge.target) ?? edge.target);
-      for (const edge of index.in.get(id) ?? []) bump(labels.get(edge.source) ?? edge.source);
+      // Containment (`defines`) is not a relationship: propagating over it
+      // let one blob absorb every symbol of the biggest files.
+      for (const edge of index.out.get(id) ?? []) if (edge.relation !== 'defines') bump(labels.get(edge.target) ?? edge.target);
+      for (const edge of index.in.get(id) ?? []) if (edge.relation !== 'defines') bump(labels.get(edge.source) ?? edge.source);
       let bestLabel = labels.get(id)!;
       let bestCount = -1;
       for (const [label, count] of [...counts].sort(([a], [b]) => a.localeCompare(b))) {

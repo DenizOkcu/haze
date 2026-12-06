@@ -32,6 +32,51 @@ describe('graph extraction', () => {
     expect(extraction.symbols.filter(symbol => symbol.name === 'ignored')).toHaveLength(0);
   });
 
+  it('keeps locals declared inside function bodies out of the graph', async () => {
+    const extraction = await extractFile('src/locals.ts', [
+      'export function outer() {',
+      '  const result = foo();',
+      '  const opts = {a: 1};',
+      '  const parts = [1];',
+      '  const child = new Thing();',
+      '  const handler = () => {};',
+      '  const typed: Tool = async function named() {};',
+      '  return handler;',
+      '}',
+      'class Box { value = make(); }',
+    ].join('\n'));
+    const names = extraction.symbols.map(symbol => `${symbol.kind}:${symbol.name}`);
+    expect(names).toEqual(['function:outer', 'function:handler', 'function:typed', 'class:Box', 'field:value@Box'].map(name => name.replace('@Box', '')));
+    expect(extraction.symbols.find(symbol => symbol.name === 'value')?.owner).toBe('Box');
+  });
+
+  it('does not cache a failed grammar load: a missing grammar rejects with its message, then recovers', async () => {
+    const {LANGUAGES, LANGUAGE_BY_EXTENSION} = await import('../../../src/core/graph/languages/index.js');
+    // `.tsx` is parsed nowhere else in this file, so its parser is not cached yet.
+    const file = 'src/x.tsx';
+    const entry = (LANGUAGES as Record<string, {grammar: string}>)[LANGUAGE_BY_EXTENSION['.tsx']!]!;
+    const original = entry.grammar;
+    entry.grammar = 'missing-grammar.wasm';
+    try {
+      await expect(extractFile(file, 'export const x = <div />;\n')).rejects.toThrow('Grammar missing-grammar.wasm is not available');
+    } finally {
+      entry.grammar = original;
+    }
+    // Before the fix the rejected parser promise stayed cached for the process lifetime.
+    await expect(extractFile(file, 'export const x = <div />;\n')).resolves.toMatchObject({file});
+  });
+
+  it('records the receiver of member calls as a possible namespace and TSX elements as references', async () => {
+    const call = await extractFile('src/a.ts', 'ns.fn();\nobj.method();\n');
+    expect(call.calls).toEqual([
+      {name: 'fn', line: 1, namespace: 'ns'},
+      {name: 'method', line: 2, namespace: 'obj'},
+    ]);
+    expect(call.references).toEqual([]);
+    const tsx = await extractFile('src/b.tsx', 'export const V = () => <Card><Row /></Card>;\n');
+    expect(tsx.references).toEqual([{name: 'Card', line: 1}, {name: 'Row', line: 1}]);
+  });
+
   it('collects named, aliased, default, and namespace imports with bindings', async () => {
     const extraction = await extractFile('src/imports.ts', [
       'import defaultExport, {named, aliased as renamed} from "./mod.js";',

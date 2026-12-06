@@ -7,7 +7,7 @@
  */
 import path from 'node:path';
 import type {LanguageProfile, TreeNode, Definition, FileImport, CallSite, HeritageEntry} from '../profile.js';
-import {walkNamed, lineOf, firstNamed, stringLiteralText, joinRelative} from '../profile.js';
+import {walkNamed, lineOf, endLineOf, firstNamed, stringLiteralText, joinRelative} from '../profile.js';
 
 const TYPE_KINDS: Record<string, Definition['kind']> = {
   class_declaration: 'class',
@@ -27,19 +27,19 @@ function collectDefinitions(root: TreeNode): Definition[] {
     const kind = TYPE_KINDS[node.type];
     if (kind) {
       const name = nameText(node.childForFieldName('name'));
-      if (name) definitions.push({name, kind, line: lineOf(node)});
+      if (name) definitions.push({name, kind, line: lineOf(node), endLine: endLineOf(node)});
     } else if (node.type === 'method_declaration') {
       const name = nameText(node.childForFieldName('name'));
-      if (name) definitions.push({name, kind: 'method', line: lineOf(node), ...(owner ? {owner} : {})});
+      if (name) definitions.push({name, kind: 'method', line: lineOf(node), endLine: endLineOf(node), ...(owner ? {owner} : {})});
     } else if (node.type === 'function_definition') {
       const name = nameText(node.childForFieldName('name'));
-      if (name) definitions.push({name, kind: 'function', line: lineOf(node)});
+      if (name) definitions.push({name, kind: 'function', line: lineOf(node), endLine: endLineOf(node)});
     } else if (node.type === 'property_declaration' && owner) {
       for (const element of node.namedChildren) {
         if (element.type !== 'property_element') continue;
         const varName = element.childForFieldName('name');
         const name = varName?.type === 'variable_name' ? varName.text.replace(/^\$/, '') : undefined;
-        if (name) definitions.push({name, kind: 'field', line: lineOf(node), owner});
+        if (name) definitions.push({name, kind: 'field', line: lineOf(node), endLine: endLineOf(node), owner});
       }
     }
     const childOwner = kind ? nameText(node.childForFieldName('name')) ?? owner : owner;

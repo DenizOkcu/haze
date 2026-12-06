@@ -36,8 +36,9 @@ describe('graph lookup', () => {
       ['Widget', 'class', 'src/widget.ts', 3],
       ['Widget', 'function', 'tests/widget.test.ts', 7],
     ]);
-    // class: one defines edge and two callers; the test helper has one caller.
-    expect(hits.map(hit => hit.degree)).toEqual([3, 1]);
+    // Relationship degree only: the class has two callers (its `defines`
+    // containment edge is not counted); the test helper has one caller.
+    expect(hits.map(hit => hit.degree)).toEqual([2, 1]);
     expect(definitionSites(index(), 'Missing')).toEqual([]);
   });
 

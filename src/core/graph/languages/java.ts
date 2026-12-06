@@ -4,7 +4,7 @@
  * the workspace root as `com/example/Foo` → `com/example/Foo.java`.
  */
 import type {LanguageProfile, TreeNode, Definition, FileImport, CallSite, HeritageEntry} from '../profile.js';
-import {walkNamed, lineOf, firstNamed, hasAccessModifier, lastPathSegment} from '../profile.js';
+import {walkNamed, lineOf, endLineOf, firstNamed, hasAccessModifier, lastPathSegment} from '../profile.js';
 
 const TYPE_KINDS: Record<string, Definition['kind']> = {
   class_declaration: 'class',
@@ -19,15 +19,15 @@ function collectDefinitions(root: TreeNode): Definition[] {
     const kind = TYPE_KINDS[node.type];
     if (kind) {
       const name = node.childForFieldName('name')?.text;
-      if (name) definitions.push({name, kind, line: lineOf(node)});
+      if (name) definitions.push({name, kind, line: lineOf(node), endLine: endLineOf(node)});
     } else if (node.type === 'method_declaration' || node.type === 'constructor_declaration') {
       const name = node.childForFieldName('name')?.text;
-      if (name) definitions.push({name, kind: 'method', line: lineOf(node), ...(owner ? {owner} : {})});
+      if (name) definitions.push({name, kind: 'method', line: lineOf(node), endLine: endLineOf(node), ...(owner ? {owner} : {})});
     } else if (node.type === 'field_declaration') {
       for (const declarator of node.namedChildren) {
         if (declarator.type !== 'variable_declarator') continue;
         const name = declarator.childForFieldName('name')?.text;
-        if (name) definitions.push({name, kind: 'field', line: lineOf(node), ...(owner ? {owner} : {})});
+        if (name) definitions.push({name, kind: 'field', line: lineOf(node), endLine: endLineOf(node), ...(owner ? {owner} : {})});
       }
     }
     const childOwner = kind ? node.childForFieldName('name')?.text ?? owner : owner;

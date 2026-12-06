@@ -10,9 +10,12 @@
  * the signature-validated sparse indexes used for exact readFile paging.
  */
 
-export const GRAPH_SCHEMA_VERSION = 1;
+export const GRAPH_SCHEMA_VERSION = 2;
 
 export type GraphNodeKind = 'file' | 'function' | 'class' | 'method' | 'type' | 'field';
+
+/** Non-file symbols that rank ahead of other kinds in outlines, lookups and query seeds. */
+export const PRIMARY_SYMBOL_KINDS: ReadonlySet<GraphNodeKind> = new Set(['class', 'function', 'method', 'type']);
 
 export type GraphEdgeRelation = 'defines' | 'imports' | 'calls' | 'inherits' | 'references';
 
@@ -28,6 +31,8 @@ export interface GraphNode {
   file: string;
   /** 1-based definition line. */
   line: number;
+  /** 1-based last line of the symbol; absent on graphs written before schema 2. */
+  endLine?: number;
   /** Community id assigned by label propagation; absent before analysis runs. */
   community?: number;
 }
@@ -59,6 +64,7 @@ export interface GraphIndex {
   nodes: Map<string, GraphNode>;
   out: Map<string, GraphEdge[]>;
   in: Map<string, GraphEdge[]>;
+  /** Relationship degree per node id (`defines` edges excluded). */
   degree: Map<string, number>;
   /** Lowercased symbol label -> node ids (files excluded; symbol lookup only). */
   labels: Map<string, string[]>;
@@ -93,6 +99,9 @@ export function buildGraphIndex(graph: CodeGraph): GraphIndex {
       inn.set(edge.target, inBucket);
     }
     inBucket.push(edge);
+    // `defines` is containment, not a relationship: counting it made every
+    // file a hub and skewed the hub threshold, god nodes and lookup ranking.
+    if (edge.relation === 'defines') continue;
     degree.set(edge.source, (degree.get(edge.source) ?? 0) + 1);
     degree.set(edge.target, (degree.get(edge.target) ?? 0) + 1);
   }

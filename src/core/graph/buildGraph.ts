@@ -21,11 +21,13 @@ import {createIgnoreClassifier} from '../ignore/gitIgnore.js';
 import {isProtectedSecretPath} from '../safety/secretPaths.js';
 import {contentHash, extractFile, isGraphSupportedExtension, resolveImportSpecifier, EXTRACTOR_VERSION, type FileExtraction} from './extract.js';
 import {detectCommunities} from './analyze.js';
-import {GRAPH_SCHEMA_VERSION, symbolNodeId, type CodeGraph, type GraphEdge, type GraphNode} from './model.js';
-import {graphStoreFor, pruneExtractionCache, readCachedExtraction, writeCachedExtraction, writeGraph, type GraphStore} from './store.js';
+import {GRAPH_SCHEMA_VERSION, symbolNodeId, type CodeGraph, type GraphEdge, type GraphNode, type GraphNodeKind} from './model.js';
+import {graphStoreFor, pruneExtractionCache, readCachedExtraction, readGraph, readManifest, writeCachedExtraction, writeGraph, type GraphManifest, type GraphStore} from './store.js';
 
 /** Upper bound on files considered per build; larger workspaces get a visible partial notice, not a silent hang. */
 const GRAPH_MAX_FILES = 20_000;
+/** Walk entry budget; reaching it means the walk stopped early and the graph is partial. */
+const GRAPH_WALK_MAX_ENTRIES = 60_000;
 const EXTRACTION_CACHE_MAX_ENTRIES = 40_000;
 /**
  * Files above this size are bundles or generated code (vendored runtimes,
@@ -50,6 +52,10 @@ export interface GraphBuildOptions {
   force?: boolean;
   /** Progress callback per processed file (used by /graph for user feedback). */
   onProgress?: (processed: number, total: number) => void;
+  /** Storage override (tests build a temp workspace without touching `~/.haze`). */
+  store?: GraphStore;
+  /** Walk entry budget override (tests use a small value to exercise the cap). */
+  maxWalkEntries?: number;
 }
 
 export interface GraphBuildResult {
@@ -63,22 +69,91 @@ export interface GraphBuildResult {
   durationMs: number;
   incremental: boolean;
   capped: boolean;
+  /** True when the resolved graph was identical to the stored one: nothing was rewritten. */
+  unchanged?: boolean;
+  /** Number of entries the workspace walk stopped at, when it hit its budget (the graph is then partial). */
+  walkCappedAt?: number;
 }
 
+/** A successful build keeps the graph "fresh" for this long; a noted mutation clears it at once. */
+const GRAPH_FRESHNESS_MS = 10_000;
+
 let backgroundBuildInFlight: Promise<GraphBuildResult | undefined> | undefined;
+/** The one shared build: every entry point (startup, tools, /graph, /init) joins it. */
+let inFlight: Promise<GraphBuildResult> | undefined;
+let fresh: {root: string; result: GraphBuildResult; until: number} | undefined;
+let mutationTick = 0;
+let lastBuild: GraphBuildState | undefined;
+
+export interface GraphBuildState {
+  ok: boolean;
+  finishedAt: number;
+  error?: string;
+}
+
+/** A workspace file mutation happened: the next graph call must refresh, not trust the freshness window. */
+export function noteGraphMutation(): void {
+  mutationTick += 1;
+  fresh = undefined;
+}
+
+/** Outcome of the most recent build attempt in this process; undefined before the first one. */
+export function graphBuildStatus(): GraphBuildState | undefined {
+  return lastBuild;
+}
+
+/** Resolves when no build is running (for callers that must not race one, e.g. `/graph delete`). */
+export async function awaitGraphBuildIdle(): Promise<void> {
+  await inFlight?.catch(() => undefined);
+}
 
 /**
- * One-shot, non-blocking graph ensure for startup: kick off a single
- * incremental build in the background on every startup — creating the graph
- * when none exists yet, refreshing it otherwise (content-hash cached, so an
- * unchanged workspace only re-runs cheap cross-file resolution) — and return
- * its promise; while one is running, return the same promise. Never rejects —
- * on failure the graph tools still report `graph_not_built` with a rebuild
- * hint. Not a daemon: one build per process, no watching.
+ * Build (or refresh) the workspace graph. Single-flight: while one build
+ * runs, every caller shares it — except a `force` request, which waits for
+ * the running build and then runs its own so it is never superseded.
+ */
+export function buildWorkspaceGraph(options: GraphBuildOptions = {}): Promise<GraphBuildResult> {
+  if (inFlight) {
+    if (!options.force) return inFlight;
+    return inFlight.catch(() => undefined).then(() => buildWorkspaceGraph(options));
+  }
+  const promise = performBuild(options)
+    .then(
+      (result: GraphBuildResult) => {
+        lastBuild = {ok: true, finishedAt: Date.now()};
+        return result;
+      },
+      (error: unknown) => {
+        lastBuild = {ok: false, finishedAt: Date.now(), error: error instanceof Error ? error.message : String(error)};
+        throw error;
+      },
+    )
+    .finally(() => {
+      if (inFlight === promise) inFlight = undefined;
+    });
+  inFlight = promise;
+  return promise;
+}
+
+/**
+ * One-shot, non-blocking graph ensure for startup and for every graph tool
+ * call: kick off (or join) the shared incremental build and return its
+ * promise. Within {@link GRAPH_FRESHNESS_MS} of the last successful build of
+ * this workspace — and with no noted mutation since — the previous result is
+ * returned without touching the filesystem. Never rejects: on failure the
+ * error is kept in {@link graphBuildStatus} and the graph tools report it.
+ * Not a daemon: no watching.
  */
 export function ensureGraphInBackground(deps: {build?: () => Promise<GraphBuildResult>; onActivity?: (building: boolean) => void} = {}): Promise<GraphBuildResult | undefined> {
+  if (!deps.build && fresh && fresh.root === workspaceRoot() && Date.now() < fresh.until) return Promise.resolve(fresh.result);
   if (backgroundBuildInFlight) return backgroundBuildInFlight;
-  const build = deps.build ?? (() => buildWorkspaceGraph());
+  const tick = mutationTick;
+  const build = deps.build ?? (async () => {
+    const result = await buildWorkspaceGraph();
+    // A mutation noted while this build ran must win over the new window.
+    if (tick === mutationTick) fresh = {root: workspaceRoot(), result, until: Date.now() + GRAPH_FRESHNESS_MS};
+    return result;
+  });
   backgroundBuildInFlight = (async () => {
     deps.onActivity?.(true);
     try {
@@ -92,24 +167,31 @@ export function ensureGraphInBackground(deps: {build?: () => Promise<GraphBuildR
   return backgroundBuildInFlight;
 }
 
+const CALLABLE_KINDS: ReadonlySet<GraphNodeKind> = new Set(['function', 'method', 'class']);
+
+/** True when `outer`'s extent spans all of `inner`. */
+function encloses(outer: FileExtraction['symbols'][number], inner: FileExtraction['symbols'][number]): boolean {
+  return outer.line <= inner.line && (outer.endLine ?? Infinity) >= inner.endLine;
+}
+
 /**
- * Attribute a source line to the symbol that contains it — the caller for a
- * call site. Callable owners (function/method/class) win over fields and
- * types: an arrow function assigned to a field is still that field's value,
- * but naming the field as the caller produced lines like
- * "calls budgeted (field …)" that did not identify any real function.
+ * The symbol whose extent contains a source line — the caller for a call
+ * site. Callable owners (function/method/class) win over fields and types:
+ * an arrow function assigned to a field is still that field's value, but
+ * naming the field as the caller produced lines like "calls budgeted (field
+ * …)" that did not identify any real function. The innermost containing
+ * symbol wins; a line outside every callable has no symbol caller (the file
+ * is the caller). A symbol without `endLine` (graphs written before schema 2)
+ * is treated as open-ended, which is the old nearest-preceding-line rule.
  */
 function enclosingSymbolId(extraction: FileExtraction, line: number): string | undefined {
-  let bestCallable: {id: string; line: number} | undefined;
   let best: {id: string; line: number} | undefined;
   for (const symbol of extraction.symbols) {
-    if (symbol.line > line) continue;
+    if (!CALLABLE_KINDS.has(symbol.kind)) continue;
+    if (symbol.line > line || (symbol.endLine ?? Infinity) < line) continue;
     if (!best || symbol.line > best.line) best = {id: symbol.id, line: symbol.line};
-    if ((symbol.kind === 'function' || symbol.kind === 'method' || symbol.kind === 'class') && (!bestCallable || symbol.line > bestCallable.line)) {
-      bestCallable = {id: symbol.id, line: symbol.line};
-    }
   }
-  return (bestCallable ?? best)?.id;
+  return best?.id;
 }
 
 /** Nearest class whose definition precedes the line — best-effort owner for `this.method()` calls. */
@@ -122,15 +204,18 @@ function enclosingClassName(extraction: FileExtraction, line: number): string | 
   return best?.name;
 }
 
-export async function buildWorkspaceGraph(options: GraphBuildOptions = {}): Promise<GraphBuildResult> {
+async function performBuild(options: GraphBuildOptions): Promise<GraphBuildResult> {
   const started = Date.now();
   const root = workspaceRoot();
-  const store = graphStoreFor(root);
+  const store = options.store ?? graphStoreFor(root);
+  const previousManifest = await readManifest(store).catch(() => undefined);
 
   // --- Walk -----------------------------------------------------------------
   const ignoreClassifier = createIgnoreClassifier(root);
   const ignoreBatch = (entries: Parameters<typeof ignoreClassifier.classify>[0]) => ignoreClassifier.classify(entries);
-  const walked = await walkDir(root, {recursive: true, maxEntries: GRAPH_MAX_FILES * 3, ignoreBatch});
+  const maxWalkEntries = options.maxWalkEntries ?? GRAPH_WALK_MAX_ENTRIES;
+  const walked = await walkDir(root, {recursive: true, maxEntries: maxWalkEntries, ignoreBatch});
+  const walkCappedAt = walked.length >= maxWalkEntries ? maxWalkEntries : undefined;
   const homeDir = os.homedir();
   const sourceFiles = walked
     .filter(entry => entry.isFile && isGraphSupportedExtension(path.extname(entry.name).toLowerCase()))
@@ -143,31 +228,36 @@ export async function buildWorkspaceGraph(options: GraphBuildOptions = {}): Prom
 
   // --- Extract (cache-first) -------------------------------------------------
   const extractions = new Map<string, FileExtraction>();
+  const signatures: GraphManifest['files'] = {};
   let parsedFiles = 0;
   let cachedFiles = 0;
   let skippedLarge = 0;
 
   for (const [index, file] of files.entries()) {
     options.onProgress?.(index + 1, files.length);
-    let content: string;
-    try {
-      const absolute = path.join(root, file);
-      const stat = await fs.stat(absolute);
-      if (stat.size > BUNDLED_SOURCE_BYTES) {
-        skippedLarge += 1;
-        continue;
-      }
-      content = await fs.readFile(absolute, 'utf8');
-    } catch {
-      continue; // Unreadable file: skip honestly; staleness reports it, builds never fail on one file.
+    const stat = await fs.stat(path.join(root, file)).catch(() => undefined);
+    // Unreadable file: skip honestly; staleness reports it, builds never fail on one file.
+    if (!stat) continue;
+    if (stat.size > BUNDLED_SOURCE_BYTES) {
+      skippedLarge += 1;
+      continue;
     }
-    const hash = contentHash(content);
-    const cached = await readCachedExtraction(store, hash);
-    let extraction: FileExtraction;
-    if (cached && cached.file === file) {
-      extraction = cached;
+    const known = previousManifest?.files[file];
+    const signature = {size: stat.size, mtimeMs: stat.mtimeMs};
+    // Manifest-first: an unchanged size+mtime with a stored hash needs no source read.
+    const unchanged = known?.hash != null && known.size === stat.size && known.mtimeMs === stat.mtimeMs ? known.hash : undefined;
+    const hit = unchanged ? await readCachedExtraction(store, unchanged) : undefined;
+    if (hit && hit.file === file && unchanged) {
+      extractions.set(file, hit);
+      signatures[file] = {...signature, hash: unchanged};
       cachedFiles += 1;
-    } else {
+      continue;
+    }
+    const content = await fs.readFile(path.join(root, file), 'utf8').catch(() => undefined);
+    if (content === undefined) continue;
+    const hash = contentHash(content);
+    let extraction = await readCachedExtraction(store, hash);
+    if (!extraction || extraction.file !== file) {
       try {
         extraction = await extractFile(file, content);
       } catch {
@@ -175,35 +265,39 @@ export async function buildWorkspaceGraph(options: GraphBuildOptions = {}): Prom
       }
       parsedFiles += 1;
       await writeCachedExtraction(store, hash, extraction);
+    } else {
+      cachedFiles += 1;
     }
     extractions.set(file, extraction);
+    signatures[file] = {...signature, hash};
   }
 
   // --- Resolve + persist --------------------------------------------------------
   const {nodes, edges} = resolveGraph(extractions);
+  const fingerprint = contentHash(`${JSON.stringify(nodes)}\n${JSON.stringify(edges)}`);
+  // Same resolved graph as the stored one: keep the stored document (and its
+  // mtime, which cheaper readers cache on) and skip communities and writes.
+  if (!options.force && previousManifest?.fingerprint === fingerprint && previousManifest.extractorVersion === EXTRACTOR_VERSION) {
+    const previous = await readGraph(store).catch(() => undefined);
+    if (previous) {
+      return {ok: true, store, graph: previous, files: files.length, skippedLarge, parsedFiles, cachedFiles, durationMs: Date.now() - started, incremental: cachedFiles > 0, capped, unchanged: true, ...(walkCappedAt ? {walkCappedAt} : {})};
+    }
+  }
   const graph: CodeGraph = {
     schemaVersion: GRAPH_SCHEMA_VERSION,
     extractorVersion: EXTRACTOR_VERSION,
     builtAt: new Date().toISOString(),
-    fileCount: files.length,
+    // Indexed files, not walked ones: skipped (too large, unreadable) files are not in the graph.
+    fileCount: extractions.size,
     nodes,
     edges,
   };
   detectCommunities(graph);
 
-  const signatures: Record<string, {size: number; mtimeMs: number}> = {};
-  for (const file of files) {
-    try {
-      const stat = await fs.stat(path.join(root, file));
-      signatures[file] = {size: stat.size, mtimeMs: stat.mtimeMs};
-    } catch {
-      // Deleted between walk and stat: omit; the next build reports it as removed.
-    }
-  }
-  await writeGraph(store, graph, {extractorVersion: EXTRACTOR_VERSION, workspaceRoot: root, files: signatures}, {force: options.force});
+  await writeGraph(store, graph, {extractorVersion: EXTRACTOR_VERSION, workspaceRoot: root, files: signatures, fingerprint}, {force: options.force});
   await pruneExtractionCache(store, EXTRACTION_CACHE_MAX_ENTRIES);
 
-  return {ok: true, store, graph, files: files.length, skippedLarge, parsedFiles, cachedFiles, durationMs: Date.now() - started, incremental: cachedFiles > 0, capped};
+  return {ok: true, store, graph, files: files.length, skippedLarge, parsedFiles, cachedFiles, durationMs: Date.now() - started, incremental: cachedFiles > 0, capped, ...(walkCappedAt ? {walkCappedAt} : {})};
 }
 
 /**
@@ -220,7 +314,7 @@ export function resolveGraph(extractions: Map<string, FileExtraction>): {nodes: 
     nodes.push({id: file, label: path.posix.basename(file), kind: 'file', file, line: 1});
     const taken = new Set<string>([file]);
     for (const symbol of extraction.symbols) {
-      nodes.push({id: symbolNodeId(file, symbol.name, symbol.line, taken), label: symbol.name, kind: symbol.kind, file, line: symbol.line});
+      nodes.push({id: symbolNodeId(file, symbol.name, symbol.line, taken), label: symbol.name, kind: symbol.kind, file, line: symbol.line, endLine: symbol.endLine});
     }
   }
 
@@ -228,7 +322,11 @@ export function resolveGraph(extractions: Map<string, FileExtraction>): {nodes: 
   const resolveExportedSymbol = (targetFile: string, exportedName: string, depth = 0): string | undefined => {
     const target = extractions.get(targetFile);
     if (!target || depth > 1) return undefined;
-    const direct = target.symbols.find(symbol => symbol.name === exportedName);
+    const sameName = target.symbols.filter(symbol => symbol.name === exportedName);
+    // Prefer the exported, top-level symbol over a same-named method or
+    // local; fall back to the first match only when the name is unique.
+    const direct = sameName.find(symbol => target.exports.includes(symbol.name) && symbol.owner == null)
+      ?? (sameName.length === 1 ? sameName[0] : undefined);
     if (direct) return direct.id;
     for (const reExport of target.imports) {
       if (reExport.kind !== 'export-from') continue;
@@ -241,12 +339,35 @@ export function resolveGraph(extractions: Map<string, FileExtraction>): {nodes: 
   };
 
   for (const [file, extraction] of extractions) {
-    const firstSymbolByName = new Map<string, {id: string; kind: string}>();
+    // callable symbols by name: a call binds only when one candidate is unambiguous
+    const callablesByName = new Map<string, FileExtraction['symbols']>();
     for (const symbol of extraction.symbols) {
-      if (!firstSymbolByName.has(symbol.name)) firstSymbolByName.set(symbol.name, {id: symbol.id, kind: symbol.kind});
+      if (!CALLABLE_KINDS.has(symbol.kind)) continue;
+      const bucket = callablesByName.get(symbol.name);
+      if (bucket) bucket.push(symbol);
+      else callablesByName.set(symbol.name, [symbol]);
     }
+    /** Callables that enclose `symbol` (its lexical ancestors); nesting is strict, so extents suffice. */
+    const ancestorsOf = (symbol: FileExtraction['symbols'][number]): FileExtraction['symbols'] =>
+      extraction.symbols.filter(other => other !== symbol && encloses(other, symbol) && CALLABLE_KINDS.has(other.kind));
+    /**
+     * The one callable with this name, or the one that is in scope at the line:
+     * the call sits inside it (recursion), or the call's enclosing callable is
+     * one of its ancestors. Undefined when ambiguous — never guess a target.
+     */
+    const localCallable = (name: string, line: number): string | undefined => {
+      const candidates = callablesByName.get(name) ?? [];
+      if (candidates.length === 1) return candidates[0]!.id;
+      const inside = candidates.filter(symbol => symbol.line <= line && symbol.endLine >= line);
+      if (inside.length === 1) return inside[0]!.id;
+      const caller = enclosingSymbolId(extraction, line);
+      const inScope = caller ? candidates.filter(symbol => ancestorsOf(symbol).some(ancestor => ancestor.id === caller)) : [];
+      return inScope.length === 1 ? inScope[0]!.id : undefined;
+    };
     // local binding name (imports included) -> symbol id in another file
     const importedBindingToSymbol = new Map<string, string>();
+    // namespace alias -> the file it imports
+    const namespaceImportToSymbol = new Map<string, string>();
 
     for (const entry of extraction.imports) {
       // Per-language resolution: package/namespace/system specifiers return undefined.
@@ -257,6 +378,8 @@ export function resolveGraph(extractions: Map<string, FileExtraction>): {nodes: 
         const targetId = resolveExportedSymbol(targetFile, binding.importedName);
         if (targetId) importedBindingToSymbol.set(binding.localName, targetId);
       }
+      // `ns.fn()` binds only through a real namespace import of `ns`.
+      if (entry.namespaceImport) namespaceImportToSymbol.set(entry.namespaceImport, targetFile);
       if (entry.defaultImport) {
         // Default imports bind to the target's single callable export when
         // unambiguous; several candidates stay unresolved rather than guessed.
@@ -277,22 +400,36 @@ export function resolveGraph(extractions: Map<string, FileExtraction>): {nodes: 
         if (targetId) edges.push({source: sourceId ?? file, target: targetId, relation: 'calls', confidence: 'EXTRACTED', file, line: call.line});
         continue;
       }
+      if (call.namespace) {
+        const namespaceFile = namespaceImportToSymbol.get(call.namespace);
+        const targetId = namespaceFile ? resolveExportedSymbol(namespaceFile, call.name) : undefined;
+        if (targetId) edges.push({source: sourceId ?? file, target: targetId, relation: 'references', confidence: 'INFERRED', file, line: call.line});
+        continue;
+      }
       const importedId = importedBindingToSymbol.get(call.name);
       if (importedId) {
         edges.push({source: sourceId ?? file, target: importedId, relation: 'calls', confidence: 'INFERRED', file, line: call.line});
         continue;
       }
-      const local = firstSymbolByName.get(call.name);
-      if (local && (local.kind === 'function' || local.kind === 'method' || local.kind === 'class')) {
-        edges.push({source: sourceId ?? file, target: local.id, relation: 'calls', confidence: 'EXTRACTED', file, line: call.line});
+      const localId = localCallable(call.name, call.line);
+      if (localId) {
+        edges.push({source: sourceId ?? file, target: localId, relation: 'calls', confidence: 'EXTRACTED', file, line: call.line});
+      }
+    }
+
+    for (const reference of extraction.references ?? []) {
+      const targetId = importedBindingToSymbol.get(reference.name);
+      if (targetId) {
+        edges.push({source: enclosingSymbolId(extraction, reference.line) ?? file, target: targetId, relation: 'references', confidence: 'INFERRED', file, line: reference.line});
       }
     }
 
     for (const heritage of extraction.heritage) {
       const sourceId = enclosingSymbolId(extraction, heritage.line);
       const importedId = importedBindingToSymbol.get(heritage.name);
-      const localId = firstSymbolByName.get(heritage.name);
-      const target = importedId ?? (localId?.kind === 'class' ? localId.id : undefined);
+      const localClass = callablesByName.get(heritage.name)?.filter(symbol => symbol.kind === 'class') ?? [];
+      const localId = localClass.length === 1 ? localClass[0]!.id : undefined;
+      const target = importedId ?? localId;
       if (target) {
         edges.push({source: sourceId ?? file, target, relation: 'inherits', confidence: importedId ? 'INFERRED' : 'EXTRACTED', file, line: heritage.line});
       }

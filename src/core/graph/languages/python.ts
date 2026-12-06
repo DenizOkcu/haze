@@ -5,7 +5,7 @@
  */
 import path from 'node:path';
 import type {LanguageProfile, TreeNode, Definition, FileImport, CallSite, HeritageEntry} from '../profile.js';
-import {walkNamed, lineOf, joinRelative} from '../profile.js';
+import {walkNamed, lineOf, endLineOf, joinRelative} from '../profile.js';
 
 /** True when the assignment sits directly in a class body (skipping expression_statement wrappers). */
 function isClassBodyAssignment(node: TreeNode): boolean {
@@ -19,14 +19,14 @@ function collectDefinitions(root: TreeNode): Definition[] {
   const walk = (node: TreeNode, owner: string | undefined) => {
     if (node.type === 'class_definition') {
       const name = node.childForFieldName('name')?.text;
-      if (name) definitions.push({name, kind: 'class', line: lineOf(node)});
+      if (name) definitions.push({name, kind: 'class', line: lineOf(node), endLine: endLineOf(node)});
     } else if (node.type === 'function_definition') {
       const name = node.childForFieldName('name')?.text;
-      if (name) definitions.push({name, kind: owner ? 'method' : 'function', line: lineOf(node), ...(owner ? {owner} : {})});
+      if (name) definitions.push({name, kind: owner ? 'method' : 'function', line: lineOf(node), endLine: endLineOf(node), ...(owner ? {owner} : {})});
     } else if (node.type === 'assignment' && owner && isClassBodyAssignment(node)) {
       // Class-level attribute: assignment directly in the class body block.
       const left = node.childForFieldName('left');
-      if (left?.type === 'identifier') definitions.push({name: left.text, kind: 'field', line: lineOf(node), owner});
+      if (left?.type === 'identifier') definitions.push({name: left.text, kind: 'field', line: lineOf(node), endLine: endLineOf(node), owner});
     }
     const childOwner = node.type === 'class_definition' ? node.childForFieldName('name')?.text ?? owner : owner;
     for (const child of node.namedChildren) walk(child, childOwner);

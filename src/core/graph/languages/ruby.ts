@@ -6,20 +6,20 @@
  */
 import path from 'node:path';
 import type {LanguageProfile, TreeNode, Definition, FileImport, CallSite, HeritageEntry} from '../profile.js';
-import {walkNamed, lineOf, stringLiteralText, joinRelative} from '../profile.js';
+import {walkNamed, lineOf, endLineOf, stringLiteralText, joinRelative} from '../profile.js';
 
 function collectDefinitions(root: TreeNode): Definition[] {
   const definitions: Definition[] = [];
   const walk = (node: TreeNode, owner: string | undefined) => {
     if (node.type === 'class') {
       const name = node.childForFieldName('name')?.text;
-      if (name) definitions.push({name, kind: 'class', line: lineOf(node)});
+      if (name) definitions.push({name, kind: 'class', line: lineOf(node), endLine: endLineOf(node)});
     } else if (node.type === 'module') {
       const name = node.childForFieldName('name')?.text;
-      if (name) definitions.push({name, kind: 'type', line: lineOf(node)});
+      if (name) definitions.push({name, kind: 'type', line: lineOf(node), endLine: endLineOf(node)});
     } else if (node.type === 'method' || node.type === 'singleton_method') {
       const name = node.childForFieldName('name')?.text;
-      if (name) definitions.push({name, kind: owner ? 'method' : 'function', line: lineOf(node), ...(owner ? {owner} : {})});
+      if (name) definitions.push({name, kind: owner ? 'method' : 'function', line: lineOf(node), endLine: endLineOf(node), ...(owner ? {owner} : {})});
     }
     const childOwner = node.type === 'class' || node.type === 'module' ? node.childForFieldName('name')?.text ?? owner : owner;
     for (const child of node.namedChildren) walk(child, childOwner);

@@ -6,7 +6,7 @@
  */
 import path from 'node:path';
 import type {LanguageProfile, TreeNode, Definition, FileImport, CallSite, HeritageEntry} from '../profile.js';
-import {walkNamed, lineOf, firstNamed, hasAccessModifier, lastPathSegment} from '../profile.js';
+import {walkNamed, lineOf, endLineOf, firstNamed, hasAccessModifier, lastPathSegment} from '../profile.js';
 
 const TYPE_ITEM_TYPES = new Set(['struct_item', 'enum_item', 'trait_item', 'union_item', 'type_item']);
 
@@ -15,13 +15,13 @@ function collectItems(root: TreeNode): {def: Definition; node: TreeNode}[] {
   const walk = (node: TreeNode, owner: string | undefined) => {
     if (node.type === 'function_item') {
       const name = node.childForFieldName('name')?.text;
-      if (name) items.push({def: {name, kind: owner ? 'method' : 'function', line: lineOf(node), ...(owner ? {owner} : {})}, node});
+      if (name) items.push({def: {name, kind: owner ? 'method' : 'function', line: lineOf(node), endLine: endLineOf(node), ...(owner ? {owner} : {})}, node});
     } else if (TYPE_ITEM_TYPES.has(node.type)) {
       const name = node.childForFieldName('name')?.text;
-      if (name) items.push({def: {name, kind: 'type', line: lineOf(node)}, node});
+      if (name) items.push({def: {name, kind: 'type', line: lineOf(node), endLine: endLineOf(node)}, node});
     } else if (node.type === 'field_declaration' && owner) {
       const name = node.childForFieldName('name')?.text;
-      if (name) items.push({def: {name, kind: 'field', line: lineOf(node), owner}, node});
+      if (name) items.push({def: {name, kind: 'field', line: lineOf(node), endLine: endLineOf(node), owner}, node});
     }
     const childOwner = node.type === 'impl_item'
       ? (node.childForFieldName('type')?.text ?? owner)

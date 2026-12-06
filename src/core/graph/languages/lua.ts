@@ -4,7 +4,7 @@
  * functions written as `function M.f()` become methods owned by `M`.
  */
 import type {LanguageProfile, TreeNode, Definition, FileImport, CallSite} from '../profile.js';
-import {walkNamed, lineOf, stringLiteralText} from '../profile.js';
+import {walkNamed, lineOf, endLineOf, stringLiteralText} from '../profile.js';
 
 function collectDefinitions(root: TreeNode): Definition[] {
   const definitions: Definition[] = [];
@@ -13,11 +13,11 @@ function collectDefinitions(root: TreeNode): Definition[] {
     const name = node.childForFieldName('name');
     if (!name) return;
     if (name.type === 'identifier') {
-      definitions.push({name: name.text, kind: 'function', line: lineOf(node)});
+      definitions.push({name: name.text, kind: 'function', line: lineOf(node), endLine: endLineOf(node)});
     } else if (name.type === 'dot_index_expression') {
       const table = name.childForFieldName('table')?.text;
       const field = name.childForFieldName('field')?.text;
-      if (table && field) definitions.push({name: field, kind: 'method', line: lineOf(node), owner: table});
+      if (table && field) definitions.push({name: field, kind: 'method', line: lineOf(node), endLine: endLineOf(node), owner: table});
     }
   });
   return definitions;

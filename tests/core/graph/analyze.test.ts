@@ -28,6 +28,30 @@ describe('graph analysis', () => {
     expect(nodes.map(node => node.community).join(',')).toBe(before);
   });
 
+  it('propagates communities over relationships only, never over defines containment', () => {
+    const nodes: GraphNode[] = [];
+    const edges: GraphEdge[] = [];
+    // Four files that only define their symbols: no relationship joins them.
+    for (const file of ['a', 'b', 'c', 'd']) {
+      nodes.push({id: `src/${file}.ts`, label: `${file}.ts`, kind: 'file', file: `src/${file}.ts`, line: 1});
+      for (const name of ['one', 'two']) {
+        const id = `src/${file}.ts#${name}`;
+        nodes.push({id, label: name, kind: 'function', file: `src/${file}.ts`, line: name === 'one' ? 1 : 5});
+        edges.push({source: `src/${file}.ts`, target: id, relation: 'defines', confidence: 'EXTRACTED'});
+      }
+    }
+    // …and one real relationship: a.ts imports b.ts.
+    edges.push({source: 'src/a.ts', target: 'src/b.ts', relation: 'imports', confidence: 'EXTRACTED'});
+    const graph = graphFrom(nodes, edges);
+    detectCommunities(graph);
+    const communityOf = (id: string) => nodes.find(node => node.id === id)!.community;
+    expect(communityOf('src/a.ts')).toBe(communityOf('src/b.ts'));
+    expect(new Set([communityOf('src/a.ts'), communityOf('src/c.ts'), communityOf('src/d.ts')]).size).toBe(3);
+    const first = nodes.map(node => node.community);
+    detectCommunities(graph);
+    expect(nodes.map(node => node.community)).toEqual(first);
+  });
+
   it('summarizes communities with directories and top members', () => {
     const nodes: GraphNode[] = [
       {id: 'src/core/one.ts#One', label: 'One', kind: 'function', file: 'src/core/one.ts', line: 1},
