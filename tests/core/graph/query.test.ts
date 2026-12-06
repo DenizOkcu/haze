@@ -109,3 +109,41 @@ describe('graph query engine', () => {
     expect(findNodeCandidates(index, 'nothing-matches-this', 1)).toHaveLength(0);
   });
 });
+
+describe('graph query seed quality', () => {
+  it('seeds only on specific terms and never on test files when source matches exist', () => {
+    const nodes: GraphNode[] = [
+      sym('src/store.ts', 'store.ts'),
+      sym('src/store.ts#persistenceLayer', 'persistenceLayer', 'src/store.ts', 4),
+      sym('src/store.ts#settingsRef', 'settingsRef', 'src/store.ts', 9),
+      sym('tests/store.test.ts#settings', 'settings', 'tests/store.test.ts', 12),
+    ];
+    // A common word: many symbols carry "settings" in their label.
+    for (let i = 0; i < 40; i += 1) nodes.push(sym(`src/misc${i}.ts#settingsValue${i}`, `settingsValue${i}`, `src/misc${i}.ts`, 1));
+    const index = buildGraphIndex(graphFrom(nodes, []));
+    const result = queryGraph(index, 'settings persistence');
+    expect(result.seedCount).toBeGreaterThan(0);
+    expect(result.answer).toContain('persistenceLayer');
+    expect(result.answer).not.toContain('tests/store.test.ts#settings');
+    expect(result.answer).not.toContain('settingsValue');
+  });
+
+  it('lists a seed\'s own file but does not traverse containment edges', () => {
+    const nodes: GraphNode[] = [sym('src/big.ts', 'big.ts')];
+    const edges: GraphEdge[] = [];
+    for (let i = 0; i < 30; i += 1) {
+      const id = `src/big.ts#helper${i}`;
+      nodes.push(sym(id, `helper${i}`, 'src/big.ts', i + 2));
+      edges.push({source: 'src/big.ts', target: id, relation: 'defines', confidence: 'EXTRACTED'});
+    }
+    const index = buildGraphIndex(graphFrom(nodes, edges));
+    const traversal = traverse(index, ['src/big.ts#helper7'], 2, 'bfs');
+    expect(traversal.visited.has('src/big.ts')).toBe(true);
+    expect(traversal.visited.has('src/big.ts#helper8')).toBe(false);
+  });
+
+  it('drops two-letter function words that matched as label prefixes', () => {
+    expect(tokenizeQuery('where is the shell command classified by risk')).toEqual(['shell', 'command', 'classified', 'risk']);
+  });
+});
+

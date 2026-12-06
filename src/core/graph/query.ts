@@ -6,8 +6,9 @@
  *  - IDF-weighted exact/prefix/substring scoring over symbol labels and file
  *    paths, with coverage scaling so one incidental exact match cannot drown
  *    out multi-term matches;
- *  - one guaranteed seed per distinct query term (a collision on one term
- *    cannot starve the others);
+ *  - one guaranteed seed per distinct *specific* query term (a collision on one
+ *    term cannot starve the others). Common words and test files never earn a
+ *    guaranteed seed: they only dragged unrelated nodes into every answer;
  *  - hub-damped BFS/DFS (nodes above ~p99 degree are never expanded as
  *    transit; seeds are exempt) so framework hubs don't flood the answer;
  *  - token-budgeted rendering that cuts at line boundaries and never cuts the
@@ -24,12 +25,21 @@ const QUERY_STOPWORDS = new Set([
   'the', 'and', 'but', 'not', 'for', 'from', 'with', 'into', 'that', 'this', 'these', 'those',
   'work', 'works', 'working', 'get', 'gets', 'call', 'calls', 'called', 'use', 'uses', 'used', 'using',
   'me', 'my', 'it', 'its',
+  // Two-letter function words survive the length filter but match as prefixes
+  // of unrelated labels ("by" -> byHash, bytes), so they are stopwords too.
+  'by', 'of', 'in', 'on', 'to', 'or', 'as', 'at', 'up', 'do', 'be', 'an', 'if', 'no', 'than', 'then', 'also',
 ]);
 
 const EXACT_TIER = 1000;
 const PREFIX_TIER = 100;
 const SUBSTRING_TIER = 1;
 const PATH_TIER = 0.5;
+/**
+ * A term only earns a guaranteed seed when it is specific. With IDF
+ * `ln(1 + nodes / (1 + df))`, 3.0 means the term appears in at most roughly 5%
+ * of nodes; ordinary words like "command" or "settings" fall below it.
+ */
+const SEED_MIN_IDF = 3;
 
 export function tokenizeQuery(question: string): string[] {
   const tokens = question.toLowerCase().split(/[^a-z0-9_$]+/).filter(token => token.length > 1);
@@ -57,10 +67,17 @@ interface ScoredNode {
   score: number;
   /** Query tokens matched by this node's label (coverage numerator). */
   matched: number;
+  /** True when at least one *specific* query term matched this node. */
+  specific: boolean;
 }
 
 function scoreNodes(index: GraphIndex, tokens: string[], idf: Map<string, number>): {ranked: ScoredNode[]; bestByTerm: Map<string, string>} {
   const ranked: ScoredNode[] = [];
+  // A term is specific when it is rare in the graph in absolute terms and rare
+  // relative to the question's rarest term: in "settings persistence",
+  // "settings" is common next to "persistence" and must not pick the seeds.
+  const maxWeight = Math.max(0, ...tokens.map(token => idf.get(token) ?? 1));
+  const specificTerm = (token: string) => (idf.get(token) ?? 1) >= Math.max(SEED_MIN_IDF, maxWeight * 0.5);
   const bestByTerm = new Map<string, {score: number; degree: number; id: string}>();
   for (const node of index.nodes.values()) {
     const label = node.label.toLowerCase();
@@ -68,10 +85,14 @@ function scoreNodes(index: GraphIndex, tokens: string[], idf: Map<string, number
     let score = 0;
     let matched = 0;
     let tiered = 0;
+    let specificHit = false;
+    const wantsTests = tokens.some(token => token === 'test' || token === 'tests' || token === 'testing' || token === 'spec');
+    const seedEligible = !isTestPath(node.file) || wantsTests;
     for (const token of tokens) {
       const weight = idf.get(token) ?? 1;
       const substringHit = label.includes(token);
       const pathHit = filePath.includes(token);
+      if (specificTerm(token) && (substringHit || pathHit)) specificHit = true;
       let tier = 0;
       if (token === label) {
         tier = EXACT_TIER * weight;
@@ -88,7 +109,7 @@ function scoreNodes(index: GraphIndex, tokens: string[], idf: Map<string, number
       // Track the best node per term for the per-term seed guarantee. Ties
       // prefer the higher-degree node (the more load-bearing definition).
       const singleton = tier > 0 || substringHit || pathHit ? (tier > 0 ? tier : SUBSTRING_TIER * weight) : 0;
-      if (singleton > 0) {
+      if (singleton > 0 && seedEligible && specificTerm(token)) {
         const degree = nodeDegree(index, node.id);
         const current = bestByTerm.get(token);
         if (!current || singleton > current.score || (singleton === current.score && degree > current.degree)) {
@@ -103,10 +124,11 @@ function scoreNodes(index: GraphIndex, tokens: string[], idf: Map<string, number
     }
     // Test helpers repeat the question's words in their own names; demote them
     // unless the question itself asks about tests.
-    if (score > 0 && isTestPath(node.file) && !tokens.some(token => token === 'test' || token === 'tests' || token === 'testing' || token === 'spec')) {
-      score *= 0.3;
-    }
-    if (score > 0) ranked.push({id: node.id, score, matched});
+    if (score > 0 && !seedEligible) score *= 0.3;
+    // A node that only matches common words ("command", "settings") is not
+    // what the question is about; keep it findable but far below specific hits.
+    if (score > 0 && !specificHit) score *= 0.1;
+    if (score > 0) ranked.push({id: node.id, score, matched, specific: specificHit});
   }
   ranked.sort((a, b) => b.score - a.score || a.id.localeCompare(b.id));
   return {ranked, bestByTerm: new Map([...bestByTerm].map(([token, value]) => [token, value.id]))};
@@ -117,8 +139,14 @@ export function pickSeeds(index: GraphIndex, ranked: ScoredNode[], bestByTerm: M
   if (ranked.length === 0) return [];
   const seeds: string[] = [];
   const seen = new Set<string>();
-  const top = ranked[0]!.score;
-  for (const entry of ranked) {
+  // Nodes matching only common words are never seeds when any node matches a
+  // specific term; they remain reachable through traversal.
+  const specific = ranked.some(entry => entry.specific) ? ranked.filter(entry => entry.specific) : ranked;
+  // Test files never seed a question that has non-test matches.
+  const nonTest = specific.filter(entry => !isTestPath(index.nodes.get(entry.id)?.file ?? ''));
+  const candidates = nonTest.length > 0 ? nonTest : specific;
+  const top = candidates[0]!.score;
+  for (const entry of candidates) {
     if (seeds.length >= maxSeeds) break;
     if (seeds.length > 0 && entry.score < top * gapRatio) break;
     const labelKey = index.nodes.get(entry.id)?.label.toLowerCase() ?? entry.id;
@@ -161,11 +189,18 @@ export function traverse(index: GraphIndex, seeds: string[], depth: number, mode
   const edgesSeen: Array<{source: string; target: string}> = [];
   const edgeKey = new Set<string>();
   const threshold = hubThreshold(index);
+  for (const seed of seeds) {
+    const fileId = index.nodes.get(seed)?.file;
+    if (fileId && index.nodes.has(fileId)) visited.add(fileId);
+  }
 
+  // `defines` (file contains symbol) is containment: following it turns every
+  // file into a hub that pulls in all of its symbols. Each seed still gets its
+  // own file listed, but traversal only follows real relationships.
   const neighborsOf = (id: string): string[] => {
     const result: string[] = [];
-    for (const edge of index.out.get(id) ?? []) result.push(edge.target);
-    for (const edge of index.in.get(id) ?? []) result.push(edge.source);
+    for (const edge of index.out.get(id) ?? []) if (edge.relation !== 'defines') result.push(edge.target);
+    for (const edge of index.in.get(id) ?? []) if (edge.relation !== 'defines') result.push(edge.source);
     return result;
   };
   const record = (from: string, to: string) => {

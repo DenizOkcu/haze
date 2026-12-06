@@ -27,10 +27,8 @@ import type {FileExtraction, TreeNode} from './profile.js';
 
 export type {CallSite, Definition, ExtractedSymbol, FileExtraction, FileImport, HeritageEntry, ImportedBinding, LanguageProfile, TreeNode} from './profile.js';
 
-export const EXTRACTOR_VERSION = 5;
+export const EXTRACTOR_VERSION = 6;
 
-/** Largest source file parsed; bigger files are reported as skipped instead. */
-export const MAX_SOURCE_BYTES = 1024 * 1024;
 
 type TreeSitterTree = Tree;
 type TreeSitterParser = Parser;

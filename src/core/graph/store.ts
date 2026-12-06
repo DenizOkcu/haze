@@ -1,5 +1,5 @@
 /**
- * Per-workspace graph persistence under `~/.haze/graphs/<workspace-key>/`:
+ * Per-workspace graph persistence under `~/.haze/graphs/<project path>/`:
  * `graph.json` (the graph document), `manifest.json` (file signatures), and
  * `cache/` (content-hash extraction cache).
  *
@@ -9,7 +9,6 @@
  */
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import {createHash} from 'node:crypto';
 import {parseCodeGraph, type CodeGraph} from './model.js';
 import {EXTRACTOR_VERSION, type FileExtraction} from './extract.js';
 import {HAZE_DIR} from '../paths.js';
@@ -33,9 +32,25 @@ export interface GraphStore {
   cacheDir: string;
 }
 
-/** Stable directory key for a workspace root (real path, hashed for filename safety). */
+/**
+ * Directory key for a workspace root: the root's own path, mirrored under
+ * `~/.haze/graphs/`, so a project's graph is findable by eye
+ * (`~/.haze/graphs/Users/me/code/haze`). Each path segment keeps only
+ * `[A-Za-z0-9._-]`; every other character becomes `~<hex code point>`, so the
+ * key is always a safe, collision-free set of directory names. A trailing `:`
+ * (a Windows drive) is dropped.
+ */
 export function workspaceGraphKey(root: string): string {
-  return createHash('sha256').update(root, 'utf8').digest('hex').slice(0, 16);
+  const segments = root
+    .split(/[\\/]+/)
+    .filter(segment => segment.length > 0)
+    .map(segment => segment.replace(/:$/, ''))
+    .map(segment =>
+      Array.from(segment)
+        .map(char => (/[A-Za-z0-9._-]/.test(char) ? char : `~${char.codePointAt(0)!.toString(16).toUpperCase()}`))
+        .join(''),
+    );
+  return segments.length > 0 ? segments.join('/') : '_';
 }
 
 export function graphStoreFor(root: string): GraphStore {

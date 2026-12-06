@@ -24,9 +24,13 @@ profiles, so any language with a vendored grammar works end-to-end.
   and `extractFile()` dispatch; also `resolveImportSpecifier()`, which delegates
   to the source file's profile.
 - `buildGraph.ts` — workspace walk (in-process gitignore via `core/ignore/gitIgnore.ts` and secret-path confinement via `core/safety/secretPaths.ts`) and `resolveGraph()` cross-file resolution.
-- `store.ts` — persistence under `~/.haze/graphs/<workspace-key>/` (graph.json,
+- `store.ts` — persistence under `~/.haze/graphs/<project path>/` (graph.json,
   manifest signatures, content-hash extraction cache), shrink guard.
-- `query.ts` — IDF scoring, per-term seed guarantee, hub-damped traversal,
+- `lookup.ts` — exact lookups over the index: `searchSymbols` (name →
+  definition sites), `definitionSites`, `buildOutline` (directory → files →
+  symbols) and `definitionNameFromPattern` (the symbol a grep pattern names).
+  Pure; backs `graphSearch`, `graphOutline` and the grep/listFiles augmentation.
+- `query.ts` — IDF scoring, seed selection, hub-damped traversal,
   token-budgeted rendering, shortest path.
 - `analyze.ts` — communities (label propagation), god nodes, import cycles
   (Tarjan SCC), blast radius, `/graph` report.
@@ -55,7 +59,18 @@ profiles, so any language with a vendored grammar works end-to-end.
   in the extraction but create no cross-file edge — never guess a target.
 - Staleness must be visible: results annotate `graph.stale`, and the manifest
   signature check (`computeStaleness`) is the source of truth.
-- No daemons: builds are explicit (`graphRebuild`, `/graph`) plus one non-blocking `ensureGraphInBackground()` at chat startup that creates or incrementally refreshes the graph on every start; queries are lazy.
+- Seed quality: only nodes matching a *specific* term seed a query (rare in the
+  graph and rare relative to the question's rarest term); nodes matching common
+  words alone and test files never seed when better matches exist. Traversal
+  does not follow `defines` edges (containment turns every file into a hub);
+  `graphExplain` omits them too.
+- The graph is the primary navigation surface: the `graph` group is always
+  exposed to the main agent (`requestContext.ts`), and `grep`/`listFiles` read
+  the *stored* graph via `llm/tools/graphLookup.ts` (never triggering a build)
+  to add definition sites and directory outlines.
+- Vendored and bundled code stays out of the graph: `vendor`/`third_party`-style
+  directories, `*.min.*` files, and files above 150 KB.
+- No daemons: builds are explicit (`graphRebuild`, `/graph`) plus one non-blocking `ensureGraphInBackground()` at chat startup that creates or incrementally refreshes the graph on every start. Every `graph*` query call refreshes first through the same shared in-flight build, so the model never reads a graph older than the working tree.
 - web-tree-sitter runs on the 0.27.x line; the vendored grammars are prebuilt
   ABI 14/15 builds from `@vscode/tree-sitter-wasm` (JS/TS/TSX) and
   `tree-sitter-wasm` (every other language). Do not vendor from

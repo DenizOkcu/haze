@@ -30,10 +30,20 @@ function sampleGraph(nodeCount = 600): CodeGraph {
 }
 
 describe('graph store', () => {
-  it('keys workspace graphs by hashed real path', () => {
-    const key = workspaceGraphKey('/some/workspace');
-    expect(key).toMatch(/^[0-9a-f]{16}$/);
-    expect(graphStoreFor('/some/workspace').dir.endsWith(key)).toBe(true);
+  it('keys workspace graphs by the project path, mirrored under graphs/', () => {
+    expect(workspaceGraphKey('/some/workspace')).toBe('some/workspace');
+    expect(workspaceGraphKey(path.join(os.tmpdir(), 'haze graph', 'proj'))).toBe(`${workspaceGraphKey(os.tmpdir())}/haze~20graph/proj`);
+    expect(workspaceGraphKey('/')).toBe('_');
+    expect(graphStoreFor('/some/workspace').dir).toBe(path.join(os.homedir(), '.haze', 'graphs', 'some', 'workspace'));
+    expect(graphStoreFor('/').dir).toBe(path.join(os.homedir(), '.haze', 'graphs', '_'));
+  });
+
+  it('encodes every unsafe path character so two projects never share a key', () => {
+    const keys = ['/a/b c', '/a/b~20c', '/a/b:c', '/a/b/c', '/a/b~2Fc', '/proj/ünïcode', '/proj/\u{1F600}'].map(workspaceGraphKey);
+    expect(new Set(keys).size).toBe(keys.length);
+    for (const key of keys) expect(key).toMatch(/^[A-Za-z0-9._~/-]+$/);
+    expect(workspaceGraphKey('/a/b c')).toBe('a/b~20c');
+    expect(workspaceGraphKey('/a/b~20c')).toBe('a/b~7E20c');
   });
 
   it('round-trips graph and manifest through disk', async () => {

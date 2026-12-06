@@ -19,7 +19,7 @@ import {walkDir} from '../../utils/fs.js';
 import {workspaceRoot} from '../../utils/path.js';
 import {createIgnoreClassifier} from '../ignore/gitIgnore.js';
 import {isProtectedSecretPath} from '../safety/secretPaths.js';
-import {contentHash, extractFile, isGraphSupportedExtension, resolveImportSpecifier, EXTRACTOR_VERSION, MAX_SOURCE_BYTES, type FileExtraction} from './extract.js';
+import {contentHash, extractFile, isGraphSupportedExtension, resolveImportSpecifier, EXTRACTOR_VERSION, type FileExtraction} from './extract.js';
 import {detectCommunities} from './analyze.js';
 import {GRAPH_SCHEMA_VERSION, symbolNodeId, type CodeGraph, type GraphEdge, type GraphNode} from './model.js';
 import {graphStoreFor, pruneExtractionCache, readCachedExtraction, writeCachedExtraction, writeGraph, type GraphStore} from './store.js';
@@ -27,6 +27,23 @@ import {graphStoreFor, pruneExtractionCache, readCachedExtraction, writeCachedEx
 /** Upper bound on files considered per build; larger workspaces get a visible partial notice, not a silent hang. */
 const GRAPH_MAX_FILES = 20_000;
 const EXTRACTION_CACHE_MAX_ENTRIES = 40_000;
+/**
+ * Files above this size are bundles or generated code (vendored runtimes,
+ * minified output, parser tables). Indexing them adds thousands of nodes no
+ * one navigates to, and they drowned graph answers, so they are skipped.
+ */
+const BUNDLED_SOURCE_BYTES = 150_000;
+
+/**
+ * Vendored third-party code is not part of the workspace's own structure and
+ * is left out of the graph: `vendor`/`vendored`/`third_party`-style directories
+ * and minified `*.min.*` bundles.
+ */
+function isVendoredPath(file: string): boolean {
+  const segments = file.split('/');
+  return segments.slice(0, -1).some(segment => /^(?:vendor|vendors|vendored|third[-_]party|external|extern)$/i.test(segment))
+    || /\.min\.[a-z]+$/.test(segments.at(-1) ?? '');
+}
 
 export interface GraphBuildOptions {
   /** Permit intentional shrink (mass deletion); otherwise a near-empty rebuild of a healthy graph is refused. */
@@ -75,14 +92,24 @@ export function ensureGraphInBackground(deps: {build?: () => Promise<GraphBuildR
   return backgroundBuildInFlight;
 }
 
-/** Attribute a source line to the nearest preceding symbol (call/heritage site), else the file node. */
+/**
+ * Attribute a source line to the symbol that contains it — the caller for a
+ * call site. Callable owners (function/method/class) win over fields and
+ * types: an arrow function assigned to a field is still that field's value,
+ * but naming the field as the caller produced lines like
+ * "calls budgeted (field …)" that did not identify any real function.
+ */
 function enclosingSymbolId(extraction: FileExtraction, line: number): string | undefined {
+  let bestCallable: {id: string; line: number} | undefined;
   let best: {id: string; line: number} | undefined;
   for (const symbol of extraction.symbols) {
     if (symbol.line > line) continue;
-    if (!best || symbol.line > best.line) best = symbol;
+    if (!best || symbol.line > best.line) best = {id: symbol.id, line: symbol.line};
+    if ((symbol.kind === 'function' || symbol.kind === 'method' || symbol.kind === 'class') && (!bestCallable || symbol.line > bestCallable.line)) {
+      bestCallable = {id: symbol.id, line: symbol.line};
+    }
   }
-  return best?.id;
+  return (bestCallable ?? best)?.id;
 }
 
 /** Nearest class whose definition precedes the line — best-effort owner for `this.method()` calls. */
@@ -109,6 +136,7 @@ export async function buildWorkspaceGraph(options: GraphBuildOptions = {}): Prom
     .filter(entry => entry.isFile && isGraphSupportedExtension(path.extname(entry.name).toLowerCase()))
     .filter(entry => !isProtectedSecretPath(entry.absolutePath, homeDir))
     .map(entry => entry.path.replace(/\\/g, '/'))
+    .filter(file => !isVendoredPath(file))
     .sort();
   const capped = sourceFiles.length > GRAPH_MAX_FILES;
   const files = capped ? sourceFiles.slice(0, GRAPH_MAX_FILES) : sourceFiles;
@@ -125,7 +153,7 @@ export async function buildWorkspaceGraph(options: GraphBuildOptions = {}): Prom
     try {
       const absolute = path.join(root, file);
       const stat = await fs.stat(absolute);
-      if (stat.size > MAX_SOURCE_BYTES) {
+      if (stat.size > BUNDLED_SOURCE_BYTES) {
         skippedLarge += 1;
         continue;
       }
