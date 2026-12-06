@@ -127,6 +127,8 @@ Reference an image in your prompt to attach it, and haze sends it to the model a
 
 You can also paste an image directly: an image copied to the clipboard, or a pasted path to an image file, shows up as `[Image #1]`, `[Image #2]`, … in the prompt (numbered per session) and is attached on submit.
 
+To generate an image, ask the agent to create one. The `generateImage` tool saves a new PNG in the workspace and uses a dedicated image model for the OpenAI API, OpenRouter, Gemini, xAI, and Together presets. It never switches providers automatically. Other compatible endpoints use the selected model and may not support image generation; ChatGPT subscription and haze.build are not supported. Provider access and image-generation charges may apply.
+
 Attached images are sent to the active model as-is, with no capability check: a model that cannot see images reports its own error, so switch models if that happens. Marking a provider image-capable in `/provider` is only a label shown in `/settings`. Attachments are limited to png, jpeg, gif, and webp files, up to 5 MB and 4 per message. Explicit user-typed paths may point outside the workspace; this exception is read-only and never expands mutation access. An invalid image path or an oversized file fails with a clear message before any model call. Resumed sessions keep a short placeholder instead of the image bytes.
 
 ## Skills that grow with your workflow

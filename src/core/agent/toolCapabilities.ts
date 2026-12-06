@@ -23,6 +23,7 @@ const CAPABILITY_MAP: Readonly<Record<string, readonly ToolCapability[]>> = {
   fetch: ['read'],
   // File mutation.
   writeFile: ['mutate'],
+  generateImage: ['mutate'],
   editFile: ['mutate'],
   replaceLines: ['mutate'],
   replaceInFiles: ['mutate'],

@@ -1,6 +1,7 @@
 import type {ToolSet} from 'ai';
 import {createToolGroupLoader, GRAPH_REQUEST_PATTERN, groupsForRequest, LSP_REQUEST_PATTERN, toolGroup, type ToolGroup} from './toolGroups.js';
 import {hazeTools} from './hazeTools.js';
+import {createImageGenerationTool} from './tools/imageGenerationTool.js';
 import {buildLspTools, createPostMutationDiagnostics} from './lspTools.js';
 import {LspPool} from './lsp/pool.js';
 import {buildSystemPrompt, type PromptSession} from './systemPrompt.js';
@@ -156,7 +157,7 @@ export async function assembleRequestContext(input: {
   const availableTools: ToolSet = {};
 
   const lspPool = hasInstalledLsp ? new LspPool() : undefined;
-  addCapabilityTools({availableTools, toolCategories, loaded: {category: 'builtin', tools: hazeTools}});
+  addCapabilityTools({availableTools, toolCategories, loaded: {category: 'builtin', tools: {...hazeTools, generateImage: createImageGenerationTool(settings, input.modelRuntime?.selector)}}});
   if (hasInstalledLsp) addCapabilityTools({availableTools, toolCategories, loaded: {category: 'lsp', tools: buildLspTools(lspPool)}});
   addCapabilityTools({availableTools, toolCategories, loaded: {category: 'subagent', tools: {subagent: createSubagentTool({runtime: workerRuntime, profile: profile ?? undefined, coordinator, mutationPolicy, blockedReason, forceMode: input.subagentOverrides?.forceMode, session: input.session})}}});
   addCapabilityTools({availableTools, toolCategories, loaded: {category: 'skill', tools: buildSkillTools({skills: enabledSkills, errors: skillRegistry.errors ?? []})}});
