@@ -304,6 +304,32 @@ haze -p "prompt" --reasoning xhigh   # one print-mode run with a reasoning effor
 haze doctor                # print runtime provenance, verify build integrity, show the capability registry
 ```
 
+### Remote access
+
+Run `haze remote` on macOS or Linux from the project you want to open in
+Haze Build. In the local terminal, scan the one-time pairing link with a
+browser on the same permitted IPv4 LAN, then type `approve` on the host.
+Pairing gives that browser control of Haze with your OS user's permissions.
+Use `revoke` on the host to disconnect it. Closing the browser keeps the
+Haze sessions running.
+
+```sh
+haze remote --help
+haze remote --cwd /path/to/project --project /path/to/another/project
+haze remote -- --resume SESSION_ID
+```
+
+Haze Remote needs a working native `node-pty` module. If installation skipped
+its build, run `npm rebuild --global node-pty --ignore-scripts=false` for a global
+npm installation. For a checkout or local installation, omit `--global`.
+A source build requires Python, make, and a C++ compiler. On macOS, if the
+prebuilt `spawn-helper` lacks execute permission, use `node scripts/prepare-pty.mjs` from its installation directory.
+
+The integrated browser bundle is built into `dist/remote/client` by
+`npm run build`. Haze Build deployments can switch their existing `/remote/`
+mount to this artifact via `HAZE_REMOTE_DIRECTORY`. The current transport
+uses hosted signaling and an encrypted, direct LAN connection.
+
 Non-interactive / print mode:
 
 ```bash

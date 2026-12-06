@@ -117,7 +117,7 @@ export function ChatScreen({debug = false, version, build, continueSession = fal
   const {liveMessages, addStreaming, patch: patchLiveMessage, drain: drainLiveMessages, clear: clearLiveMessages} = useLiveMessages(finalizeMessage);
   const sessionStartRef = useRef<Date>(new Date());
   // The stable PromptSession and its per-model reasoning overrides live in chat/promptSessionState.ts.
-  const {currentPromptSession, setSessionReasoningOverride, reasoningOverrideCounter} = usePromptSession(sessionStartRef);
+  const {currentPromptSession, setSessionReasoningOverride, reasoningOverrideCounter} = usePromptSession(sessionStartRef, sessionRef);
   const workStateRef = useRef<WorkState | undefined>(undefined);
   const llmLogRef = useRef<LlmLog | undefined>(undefined);
   const persistenceWarningShownRef = useRef(false);

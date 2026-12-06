@@ -1,3 +1,5 @@
+import type {RemoteWorker} from '../remote/server/haze-observer/runtime.js';
+import {remoteObserver} from '../remote/server/haze-observer/connection.js';
 import {isStepCount, streamText, tool, type JSONValue, type ModelMessage, type Tool} from 'ai';
 import {calculateRequestTokenBudget, estimateMessagesTokens, estimateValueTokens} from '../core/agent/contextBudget.js';
 import {compactModelMessages} from '../core/agent/compaction.js';
@@ -92,6 +94,7 @@ export type SubagentResult = SubagentExecutionResult;
 export async function runSubagent(
   task: SubagentTaskCapsule,
   options: {
+    observer?: RemoteWorker;
     model?: WorkerRuntime['model'];
     runtime?: WorkerRuntime;
     profile?: SubagentExecutionProfile;
@@ -181,6 +184,8 @@ export async function runSubagent(
         if (!toolBudget.exceeded && toolBudget.started < profile.maxToolCalls && !shouldForceSynthesis(steps, maxSteps, profile.maxToolCalls)) return scopedMessages !== messages ? {messages: scopedMessages} : undefined;
         return {toolChoice: 'none' as const, messages: withSyntheticControl(scopedMessages, SYNTHESIS_DIRECTIVE)};
       },
+      onChunk: ({chunk}) => { if (chunk.type === 'text-delta') options.observer?.text(chunk.text); },
+      onToolExecutionStart: event => { options.observer?.tool(event.toolCall?.toolName, 'start'); },
       onError({error}) { streamError = error; },
       onStepEnd({usage}) {
         if (usage?.inputTokens && lastInputEstimate > 0) inputEstimateRatio = Math.max(inputEstimateRatio, usage.inputTokens / lastInputEstimate);
@@ -189,6 +194,7 @@ export async function runSubagent(
       },
       onToolExecutionEnd(event) {
         if (!event.toolCall) return;
+        options.observer?.tool(event.toolCall.toolName, 'end');
         const output = event.toolOutput.type === 'tool-result' ? event.toolOutput.output : undefined;
         if (!isToolBudgetBlocked(output)) {
           const toolError = 'error' in event.toolOutput ? event.toolOutput.error : 'tool execution failed';
@@ -285,10 +291,10 @@ export function createSubagentTool(options: {
       const id = coordinator.createId();
       const normalized = normalizeSubagentInput(input, id);
       const task = options.forceMode ? {...normalized, mode: options.forceMode} : normalized;
-      if (options.blockedReason) return terminalResult(task, runtime, profile, 'policy_blocked', options.blockedReason);
-      return await coordinator.submit({
-        id, mode: task.mode, signal: context.abortSignal,
-        run: ({signal, queueMs, deadlineExpired}) => runSubagent(task, {runtime, profile, abortSignal: signal, deadlineExpired, queueMs, session: options.session, mutationPolicy: options.mutationPolicy}),
+      const observer = remoteObserver()?.worker(options.session, coordinator, task);
+      const result = options.blockedReason ? terminalResult(task, runtime, profile, 'policy_blocked', options.blockedReason) : await coordinator.submit({
+        id, mode: task.mode, signal: context.abortSignal, observe: observer?.state,
+        run: ({signal, queueMs, deadlineExpired}) => runSubagent(task, {runtime, profile, abortSignal: signal, deadlineExpired, queueMs, session: options.session, mutationPolicy: options.mutationPolicy, observer}),
         terminal: (termination, queueMs) => terminalResult(task, runtime, profile, termination, termination === 'cancelled'
           ? 'Worker cancelled before completion.'
           : termination === 'deadline_exceeded'
@@ -296,6 +302,8 @@ export function createSubagentTool(options: {
             : 'Worker execution failed unexpectedly.', queueMs),
         terminationOf: result => result.capsule.termination,
       });
+      observer?.result(result);
+      return result;
     },
     toModelOutput: ({output}) => ({type: 'json' as const, value: output.capsule as unknown as JSONValue}),
   });
