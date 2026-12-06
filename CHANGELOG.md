@@ -14,6 +14,7 @@
 - Curated Z.ai GLM-5.4 (1M context, 128K output): Coding Plan preset entry plus endpoint and model-catalog limits, so request budgeting no longer falls back to 128K.
 - Documented GLM-5.4 reasoning effort on Z.ai endpoints (`low`/`high`/`max`): `/reasoning` and the built-in default now apply instead of the provider's `max` default, and subagent workers run at `low`.
 - The workspace code graph is now language-agnostic: in addition to JavaScript/TypeScript it extracts Python, Go, Rust, Java, C, C++, C#, Ruby, PHP, Kotlin, Lua, and Bash from vendored tree-sitter WASM grammars, with per-language cross-file import resolution (Python relative imports, C/C++ quoted includes, Rust `crate::` paths, Java package paths, Ruby/PHP/Bash/Lua require-style imports) where the language has a file-based import system.
+- Code-graph tools are always available and refresh the graph before every call; `graphSearch` (find a symbol by name) and `graphOutline` (map a directory to its files and symbols) replace grep and listFiles for orientation. `grep` adds definition sites from the graph when the pattern names a symbol, and `listFiles` gains an `outline` mode. Graph answers seed only on specific terms, skip vendored and bundled code, and no longer list file-containment edges. Graphs are stored under `~/.haze/graphs/<path/to/project>/`, and a model that navigates only with listFiles/grep gets a one-time hint to use the graph.
 
 ### Changed
 
