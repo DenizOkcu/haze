@@ -56,6 +56,10 @@ Current behavior:
 - `grepRunner.ts` runs ripgrep on the shared `runBoundedProcess` primitive (CR-004) and parses `--json` incrementally via its stdout interceptor, stopping at the true global match cap; do not route grep through an unbounded buffer. It prefers the bundled `@vscode/ripgrep` binary and falls back to a system `rg` on PATH when the bundled path is missing (when no system rg exists either, the spawn error still names the bundled path).
 - `core/ignore/gitIgnore.ts` (it lives in `core/`, not here, so the graph builder and other core code never import the tool layer — ARCH-01) evaluates `.gitignore` and `.git/info/exclude` rules in-process without requiring Git. It discovers parent repository boundaries and linked-worktree git directories, preserves POSIX backslash names, and caches rule files by mtime and size for one listing operation. Reads fail open when a rule source is unreadable; mutation guards report `unknown` and fail closed (F-05).
 
+## Image generation
+
+- `imageGenerationTool.ts` sends the prompt to the active provider's Images API endpoint. The request body is matched by exact endpoint URL (OpenAI, OpenRouter, xAI, Together, and Gemini's interactions API); custom endpoints keep the selected model. The output path must end in `.png`, must not exist (checked with `lstat` and written with an exclusive `wx` create), and stays workspace-confined through `prepareWorkspaceWritePath`. Responses are capped at 24 MB and must decode to base64 carrying the PNG signature; failures return structured, actionable results. Calls run deduplicated per turn and report `changedPaths`. `tests/hazeTools/imageGeneration.test.ts` covers the tool.
+
 ## Failure results
 
 - Use `HazeToolError` and `structuredToolFailure` for recoverable/actionable failures.

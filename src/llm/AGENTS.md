@@ -17,6 +17,7 @@ Model client, prompts, built-in tools, LSP/MCP integration, and tool result type
 - `toolGroups.ts` defines the on-demand groups `git-read`, `git-write`, `git-network`, `graph`, `lsp` by exact tool name, never by prefix, so an MCP tool such as `lspLint` is not deferred. `requestContext.ts` seeds groups from the request (`groupsForRequest`, sharing the LSP/graph request patterns with `selectToolsForRequest`) and exposes `loadToolGroup`; a loaded group stays available for the goal. `tests/llm/toolGroups.test.ts` keeps the table in step with the built-in and LSP catalogs — extend it when adding a grouped tool.
 - `core/toolResultTypes.ts` contains the structured result types and guards shared by tools, formatters, and tests. It lives in `core/` (not here) so the completion policy, work state and session store can consume it without importing the tool layer (ARCH-01).
 - `webFetch.ts` implements public URL fetching and content extraction behind the `fetch` tool.
+- `tools/imageGenerationTool.ts` implements `generateImage`: it matches the provider by exact endpoint URL (never the name or model) to a dedicated Images API request, requires a new `.png` workspace path and refuses existing targets, caps and validates the response (base64 PNG signature, 24 MB), and never switches providers or falls back to another model.
 
 ## Built-in tool contract
 

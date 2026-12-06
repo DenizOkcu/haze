@@ -12,7 +12,7 @@ Core agent behavior, output reduction, safety classification, sessions, validati
 
 - `agent/` — context accounting, model-message compaction, request assembly, tool-result helpers, turn budgets, events, work state, and goal policy (intent classification, session-goal state, completion prompts).
 - `shellOutput/` — command-aware reduction of shell stdout/stderr, with validation/git/search/diff/json/log reducers and line filters.
-- `attachments/` — user-typed image attachment resolution and turn-scoped read blessings for explicit paths.
+- `attachments/` — user-typed image attachment resolution, pasted-image placeholder recognition (`[Image #N]` via `imagePaste.ts`), and turn-scoped read blessings for explicit paths.
 - `safety/` — shell command trait/risk classification and fail-closed URL SSRF guard, including malformed IP-shaped literals.
 - `session/` — lazy durable JSONL session storage, resumable-session summaries/restore helpers, bounded lossless conversation snapshots, and slimming for separate streaming/tool events.
 - `subagent/` — independent tool-loop runner, execution profiles, coordination, and mutation policy used by the `subagent` tool and `/fleet`.

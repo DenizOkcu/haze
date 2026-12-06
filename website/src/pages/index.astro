@@ -177,6 +177,21 @@ import Layout from "../layouts/SiteLayout.astro";
 <span class="success">✓</span> process  output background-1</pre>
           </li>
           <li>
+            <h3>Shell at prompt speed</h3>
+            <p>Type <code>! npm test</code> to run a command straight from the chat. haze executes it through the same bounded shell tool and reacts to the output in one turn; <code>\!</code> sends a message that merely starts with <code>!</code>.</p>
+            <pre class="mini-terminal" aria-label="Bang command example"><span class="prompt">!</span> npm test -- workstate
+<span class="success">✓</span> 2882 passed <span class="muted">· 16 s</span>
+<span class="muted">haze reads the output and answers</span></pre>
+          </li>
+          <li>
+            <h3>Images in, images out</h3>
+            <p>Paste a screenshot and it attaches as <code>[Image #1]</code>; mention <code>@path/to.png</code> to attach from disk. Ask for a picture and <code>generateImage</code> saves a new PNG in your workspace with the provider's image model.</p>
+            <pre class="mini-terminal" aria-label="Image input and output example"><span class="prompt">›</span> [Image #1] this dialog overflows — fix it
+<span class="success">✓</span> editFile   Dialog.tsx <span class="muted">+4 -2</span>
+<span class="prompt">›</span> sketch the new empty state as docs/empty.png
+<span class="success">✓</span> generateImage docs/empty.png <span class="muted">new PNG</span></pre>
+          </li>
+          <li>
             <h3>Automation without the TUI</h3>
             <p>Run <code>haze -p</code> from scripts and CI with text, JSON, or streaming JSON output plus a reliable process exit status. Control reasoning per run with <code>--reasoning</code>; 1.5.1 gates effort by endpoint capability and omits unsupported GPT-6+ choices instead of promoting them. Since 1.6.0, idle-stream stall windows are class-aware — 30 minutes for local inference servers, 5 minutes hosted, overridable via <code>streamIdleTimeoutMs</code> — so slow-burning local models are not aborted mid-work. Interactive width changes replay settled history and formatted Markdown while preserving drafts and active turns.</p>
             <pre class="mini-terminal" aria-label="Headless operation example"><span class="prompt">$</span> haze -p "audit auth" \
@@ -193,7 +208,7 @@ import Layout from "../layouts/SiteLayout.astro";
       <div class="section-box principle-grid">
         <article>
           <h3>Workspace boundaries without approval loops</h3>
-          <p>Mutating tools stay inside the current working directory, and file discovery respects <code>.gitignore</code> by default. Explicit <code>@path</code> references add read-only context. Secret files — SSH keys, shell histories, <code>.env</code> files, credentials — are refused outright by every file tool, before any read, and show as <code>blocked: protected secret file</code> in the transcript. Images are attached only when the selected provider supports vision. There is no sandbox or permission layer: shell commands run with your access, so haze is a supervised tool — run it where you would run a shell session yourself, not as an unattended runtime.</p>
+          <p>Mutating tools stay inside the current working directory, and file discovery respects <code>.gitignore</code> by default. Explicit <code>@path</code> references add read-only context. Secret files — SSH keys, shell histories, <code>.env</code> files, credentials — are refused outright by every file tool, before any read, and show as <code>blocked: protected secret file</code> in the transcript. Attached images are sent to the active model as-is; a model without vision reports its own provider error. There is no sandbox or permission layer: shell commands run with your access, so haze is a supervised tool — run it where you would run a shell session yourself, not as an unattended runtime.</p>
           <pre class="mini-terminal" aria-label="Workspace guardrail example"><span class="prompt">workspace</span>   current directory
 <span class="prompt">.gitignore</span>  respected by default
 <span class="prompt">.env/.ssh</span>   always refused

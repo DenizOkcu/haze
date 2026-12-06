@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- Pasted images in the prompt: an image on the clipboard (sent by the terminal as a base64 paste) or pasted paths to image files are recognized, shown as `[Image #1]`, `[Image #2]`, … placeholders (numbered per session), and attached on submit. Limits follow the attachment rules: png, jpeg, gif, and webp, up to 5 MB per image and 4 per message.
+- `generateImage` tool: the agent can create an image with the active provider's image model preset and save it as a new PNG in the workspace. Requests are matched by provider endpoint (OpenAI, OpenRouter, xAI, Together, and Gemini presets; custom endpoints use the selected model), existing files are never overwritten, and ChatGPT subscription and haze.build providers are refused instead of falling back to another provider.
+
+### Changed
+
+- Image attachments no longer have a capability gate: attached images are sent to the active model as-is, and a model without vision surfaces its own provider error. `capabilities.images` in `/provider` is an informational label shown in `/settings` only.
+
 ## 1.8.0 - 2026-11-25
 
 ### Added
